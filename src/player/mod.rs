@@ -1153,20 +1153,52 @@ fn update_fog_color(
     }
 
     // 🚀 【LOD 超遠景材質同步】：動態將近景體素剔除半徑、晝夜天空光強度與遠景大氣迷霧推播至 lod.wgsl (地表與水體雙管齊下)
+    // 實作精準 Dirty Check 避免每影格強制觸發 Bevy Asset 修改事件導致無謂的 GPU Uniform Buffer 重複配置與傳輸
     let voxel_radius = (config.render_distance as f32 * 32.0) - 16.0;
-    for (_, mat) in lod_materials.iter_mut() {
-        mat.env.near_voxel_radius = if in_water { 0.0 } else { voxel_radius };
-        mat.env.fog_start = cam_fog_start;
-        mat.env.fog_end = cam_fog_end;
-        mat.env.sky_factor = cycle.sky_factor;
-        mat.env.fog_color = fog_col;
+    let target_radius = if in_water { 0.0 } else { voxel_radius };
+
+    let mut dirty_lod_id = None;
+    for (id, mat) in lod_materials.iter() {
+        if (mat.env.near_voxel_radius - target_radius).abs() > 0.001
+            || (mat.env.fog_start - cam_fog_start).abs() > 0.001
+            || (mat.env.fog_end - cam_fog_end).abs() > 0.001
+            || (mat.env.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.env.fog_color - fog_col).length_squared() > 0.00001
+        {
+            dirty_lod_id = Some(id);
+            break;
+        }
     }
-    for (_, mat) in lod_water_materials.iter_mut() {
-        mat.env.near_voxel_radius = if in_water { 0.0 } else { voxel_radius };
-        mat.env.fog_start = cam_fog_start;
-        mat.env.fog_end = cam_fog_end;
-        mat.env.sky_factor = cycle.sky_factor;
-        mat.env.fog_color = fog_col;
+    if let Some(id) = dirty_lod_id {
+        if let Some(mat) = lod_materials.get_mut(id) {
+            mat.env.near_voxel_radius = target_radius;
+            mat.env.fog_start = cam_fog_start;
+            mat.env.fog_end = cam_fog_end;
+            mat.env.sky_factor = cycle.sky_factor;
+            mat.env.fog_color = fog_col;
+        }
+    }
+
+    let mut dirty_water_id = None;
+    for (id, mat) in lod_water_materials.iter() {
+        if (mat.env.near_voxel_radius - target_radius).abs() > 0.001
+            || (mat.env.fog_start - cam_fog_start).abs() > 0.001
+            || (mat.env.fog_end - cam_fog_end).abs() > 0.001
+            || (mat.env.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.env.fog_color - fog_col).length_squared() > 0.00001
+        {
+            dirty_water_id = Some(id);
+            break;
+        }
+    }
+    if let Some(id) = dirty_water_id {
+        if let Some(mat) = lod_water_materials.get_mut(id) {
+            mat.env.near_voxel_radius = target_radius;
+            mat.env.fog_start = cam_fog_start;
+            mat.env.fog_end = cam_fog_end;
+            mat.env.sky_factor = cycle.sky_factor;
+            mat.env.fog_color = fog_col;
+        }
     }
 }
 

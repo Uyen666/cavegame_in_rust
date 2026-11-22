@@ -216,15 +216,15 @@ pub fn generate_lod_region_mesh(
     let base_gz = rz * LOD_REGION_SIZE;
     let sun_dir = Vec3::new(0.4, 0.8, 0.3).normalize();
 
-    let mut positions = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 8);
-    let mut normals = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 8);
-    let mut colors = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 8);
-    let mut indices = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 12);
+    let mut positions = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 10);
+    let mut normals = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 10);
+    let mut colors = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 10);
+    let mut indices = Vec::with_capacity(LOD_CELLS * LOD_CELLS * 15);
 
-    let mut water_positions = Vec::new();
-    let mut water_normals = Vec::new();
-    let mut water_colors = Vec::new();
-    let mut water_indices = Vec::new();
+    let mut water_positions = Vec::with_capacity(512);
+    let mut water_normals = Vec::with_capacity(512);
+    let mut water_colors = Vec::with_capacity(512);
+    let mut water_indices = Vec::with_capacity(768);
 
     match world_type {
         WorldType::Flat => {
