@@ -24,6 +24,7 @@ impl Plugin for UiPlugin {
                Update,
                (hud::update_crosshair, hud::update_hotbar_ui, hud::update_vitals_hud).run_if(in_state(GameState::InGame))
            )
+           .add_systems(Update, hud::manage_ui_camera_sleep)
            
            .add_systems(OnEnter(GameState::Settings), settings::setup_settings)
            .add_systems(OnExit(GameState::Settings), settings::cleanup_settings);

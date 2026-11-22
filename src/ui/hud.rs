@@ -100,6 +100,17 @@ pub struct UiPreviewMesh {
     pub current_block: BlockType,
 }
 
+#[derive(Component)]
+pub struct HotbarPreviewCamera {
+    pub slot_index: usize,
+    pub needs_render: u8,
+}
+
+#[derive(Component)]
+pub struct StaticBlockPreviewCamera {
+    pub frames_remaining: u8,
+}
+
 pub const PREVIEW_BLOCKS: &[BlockType] = &[
     BlockType::Stone,
     BlockType::Dirt,
@@ -174,6 +185,7 @@ pub fn setup_ui_3d_preview(
                 transform: Transform::from_xyz(1.8 + offset_x, 1.8, 1.8).looking_at(Vec3::new(0.5 + offset_x, 0.5, 0.5), Vec3::Y),
                 ..default()
             },
+            HotbarPreviewCamera { slot_index: i, needs_render: 3 },
             layer.clone(),
         ));
 
@@ -229,6 +241,7 @@ pub fn setup_ui_3d_preview(
                 transform: Transform::from_xyz(1.8 + offset_x, 1.8, 1.8).looking_at(Vec3::new(0.5 + offset_x, 0.5, 0.5), Vec3::Y),
                 ..default()
             },
+            StaticBlockPreviewCamera { frames_remaining: 3 },
             layer.clone(),
         ));
 
@@ -865,6 +878,7 @@ pub fn update_hotbar_ui(
     mut q_preview_mesh: Query<(Entity, &mut Handle<Mesh>, &mut UiPreviewMesh), Without<HotbarSlotUi>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut q_visibility: Query<&mut Visibility>,
+    mut q_hotbar_cam: Query<(&mut Camera, &mut HotbarPreviewCamera), Without<StaticBlockPreviewCamera>>,
 ) {
     let Ok(inventory) = q_player.get_single() else { return; };
 
@@ -892,6 +906,19 @@ pub fn update_hotbar_ui(
         if preview_mesh.current_block != target_block {
             preview_mesh.current_block = target_block;
             *mesh_handle = meshes.add(crate::render::greedy::build_single_voxel_mesh(target_block));
+
+            // 🚀 變更驅動：僅在方塊變更時喚醒對應相機 2 幀，其餘時間完全休眠
+            for (mut cam, mut hotbar_cam) in q_hotbar_cam.iter_mut() {
+                if hotbar_cam.slot_index == slot_idx {
+                    if show_mesh {
+                        cam.is_active = true;
+                        hotbar_cam.needs_render = 2;
+                    } else {
+                        cam.is_active = false;
+                        hotbar_cam.needs_render = 0;
+                    }
+                }
+            }
         }
 
         if let Ok(mut vis) = q_visibility.get_mut(mesh_entity) {
@@ -1016,6 +1043,33 @@ pub fn cleanup_hotbar_ui(
 ) {
     for entity in q_ui.iter() {
         commands.entity(entity).despawn_recursive();
+    }
+}
+
+/// 🚀 UI 離屏相機休眠調度系統 (UI Offscreen Camera Sleep Manager)：
+/// 1. 靜態方塊 3D 預覽相機：在啟動後連續渲染 3 幀填滿紋理緩衝區後，剛性設為 `is_active = false` 徹底休眠！
+/// 2. Hotbar 9 格預覽相機：僅在方塊類型發生實質變更時被喚醒 2 幀，其餘時間完全休眠。
+/// 直接省去每秒數千次無謂的 3D 相機 Extractions、Queue 與 Render Passes！
+pub fn manage_ui_camera_sleep(
+    mut q_static: Query<(&mut Camera, &mut StaticBlockPreviewCamera), Without<HotbarPreviewCamera>>,
+    mut q_hotbar: Query<(&mut Camera, &mut HotbarPreviewCamera), Without<StaticBlockPreviewCamera>>,
+) {
+    for (mut camera, mut static_cam) in q_static.iter_mut() {
+        if static_cam.frames_remaining > 0 {
+            static_cam.frames_remaining -= 1;
+            if static_cam.frames_remaining == 0 {
+                camera.is_active = false;
+            }
+        }
+    }
+
+    for (mut camera, mut hotbar_cam) in q_hotbar.iter_mut() {
+        if hotbar_cam.needs_render > 0 {
+            camera.is_active = true;
+            hotbar_cam.needs_render -= 1;
+        } else if camera.is_active {
+            camera.is_active = false;
+        }
     }
 }
 
