@@ -1,7 +1,6 @@
 use bevy::prelude::*;
 use crate::world::WorldManager;
 use crate::config::EngineConfig;
-use crate::utils::math::Aabb;
 use super::components::*;
 
 pub fn update_fluid_sensors(
@@ -78,6 +77,99 @@ pub fn apply_kinematics(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+#[inline(always)]
+fn has_intersecting_block(p: Vec3, col: &AabbCollider, w: &WorldManager) -> bool {
+    let p_aabb = col.get_global_aabb(p);
+    let min_x = p_aabb.min.x.floor() as i32;
+    let max_x = p_aabb.max.x.ceil() as i32;
+    let min_y = p_aabb.min.y.floor() as i32;
+    let max_y = p_aabb.max.y.ceil() as i32;
+    let min_z = p_aabb.min.z.floor() as i32;
+    let max_z = p_aabb.max.z.ceil() as i32;
+
+    for x in min_x..max_x {
+        let xf = x as f32;
+        if p_aabb.min.x >= xf + 1.0 || p_aabb.max.x <= xf {
+            continue;
+        }
+        for y in min_y..max_y {
+            let yf = y as f32;
+            if p_aabb.min.y >= yf + 1.0 || p_aabb.max.y <= yf {
+                continue;
+            }
+            for z in min_z..max_z {
+                let zf = z as f32;
+                if p_aabb.min.z >= zf + 1.0 || p_aabb.max.z <= zf {
+                    continue;
+                }
+                if w.get_block_global(IVec3::new(x, y, z)).is_solid() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[inline(always)]
+fn get_intersecting_bound(p: Vec3, col: &AabbCollider, w: &WorldManager, axis: Axis, positive_vel: bool) -> Option<f32> {
+    let p_aabb = col.get_global_aabb(p);
+    let min_x = p_aabb.min.x.floor() as i32;
+    let max_x = p_aabb.max.x.ceil() as i32;
+    let min_y = p_aabb.min.y.floor() as i32;
+    let max_y = p_aabb.max.y.ceil() as i32;
+    let min_z = p_aabb.min.z.floor() as i32;
+    let max_z = p_aabb.max.z.ceil() as i32;
+
+    let mut collided = false;
+    let mut bound = if positive_vel { f32::INFINITY } else { f32::NEG_INFINITY };
+
+    for x in min_x..max_x {
+        let xf = x as f32;
+        if p_aabb.min.x >= xf + 1.0 || p_aabb.max.x <= xf {
+            continue;
+        }
+        for y in min_y..max_y {
+            let yf = y as f32;
+            if p_aabb.min.y >= yf + 1.0 || p_aabb.max.y <= yf {
+                continue;
+            }
+            for z in min_z..max_z {
+                let zf = z as f32;
+                if p_aabb.min.z >= zf + 1.0 || p_aabb.max.z <= zf {
+                    continue;
+                }
+                if w.get_block_global(IVec3::new(x, y, z)).is_solid() {
+                    collided = true;
+                    let coord = match axis {
+                        Axis::X => xf,
+                        Axis::Y => yf,
+                        Axis::Z => zf,
+                    };
+                    if positive_vel {
+                        bound = bound.min(coord);
+                    } else {
+                        bound = bound.max(coord + 1.0);
+                    }
+                }
+            }
+        }
+    }
+
+    if collided {
+        Some(bound)
+    } else {
+        None
+    }
+}
+
 pub fn resolve_collisions(
     time: Res<Time>,
     world: Res<WorldManager>,
@@ -100,56 +192,24 @@ pub fn resolve_collisions(
         let mut pos = transform.translation;
         const EPSILON: f32 = 0.001;
 
-        let get_intersecting_blocks = |p: Vec3, col: &AabbCollider, w: &WorldManager| -> Vec<Aabb> {
-            let p_aabb = col.get_global_aabb(p);
-            let min_x = p_aabb.min.x.floor() as i32;
-            let max_x = p_aabb.max.x.ceil() as i32;
-            let min_y = p_aabb.min.y.floor() as i32;
-            let max_y = p_aabb.max.y.ceil() as i32;
-            let min_z = p_aabb.min.z.floor() as i32;
-            let max_z = p_aabb.max.z.ceil() as i32;
-
-            let mut hits = Vec::new();
-            for x in min_x..max_x {
-                for y in min_y..max_y {
-                    for z in min_z..max_z {
-                        let b_pos = IVec3::new(x, y, z);
-                        if w.get_block_global(b_pos).is_solid() {
-                            let b_aabb = Aabb::new(
-                                Vec3::new(x as f32, y as f32, z as f32),
-                                Vec3::new(x as f32 + 1.0, y as f32 + 1.0, z as f32 + 1.0),
-                            );
-                            if p_aabb.intersects(&b_aabb) {
-                                hits.push(b_aabb);
-                            }
-                        }
-                    }
-                }
-            }
-            hits
-        };
-
         rb.is_colliding_horizontally = false;
         ground.was_on_ground = ground.on_ground;
 
         // X axis
         if vel.x != 0.0 {
             pos.x += vel.x * dt;
-            let hits = get_intersecting_blocks(pos, collider, &world);
-            if !hits.is_empty() {
+            if let Some(wall_x) = get_intersecting_bound(pos, collider, &world, Axis::X, vel.x > 0.0) {
                 rb.is_colliding_horizontally = true;
                 if vel.x > 0.0 {
-                    let wall_x = hits.iter().map(|b| b.min.x).fold(f32::INFINITY, f32::min);
                     pos.x = wall_x - collider.max_offset.x - EPSILON;
                 } else {
-                    let wall_x = hits.iter().map(|b| b.max.x).fold(f32::NEG_INFINITY, f32::max);
                     pos.x = wall_x - collider.min_offset.x + EPSILON;
                 }
                 vel.x = 0.0;
             } else if rb.safewalk && ground.was_on_ground {
                 let mut fall_test = pos;
                 fall_test.y -= 0.05;
-                if get_intersecting_blocks(fall_test, collider, &world).is_empty() {
+                if !has_intersecting_block(fall_test, collider, &world) {
                     pos.x -= vel.x * dt;
                     vel.x = 0.0;
                 }
@@ -159,21 +219,18 @@ pub fn resolve_collisions(
         // Z axis (同步使用更新後的 X pos)
         if vel.z != 0.0 {
             pos.z += vel.z * dt;
-            let hits = get_intersecting_blocks(pos, collider, &world);
-            if !hits.is_empty() {
+            if let Some(wall_z) = get_intersecting_bound(pos, collider, &world, Axis::Z, vel.z > 0.0) {
                 rb.is_colliding_horizontally = true;
                 if vel.z > 0.0 {
-                    let wall_z = hits.iter().map(|b| b.min.z).fold(f32::INFINITY, f32::min);
                     pos.z = wall_z - collider.max_offset.z - EPSILON;
                 } else {
-                    let wall_z = hits.iter().map(|b| b.max.z).fold(f32::NEG_INFINITY, f32::max);
                     pos.z = wall_z - collider.min_offset.z + EPSILON;
                 }
                 vel.z = 0.0;
             } else if rb.safewalk && ground.was_on_ground {
                 let mut fall_test = pos;
                 fall_test.y -= 0.05;
-                if get_intersecting_blocks(fall_test, collider, &world).is_empty() {
+                if !has_intersecting_block(fall_test, collider, &world) {
                     pos.z -= vel.z * dt;
                     vel.z = 0.0;
                 }
@@ -184,13 +241,12 @@ pub fn resolve_collisions(
         ground.on_ground = false;
         if vel.y != 0.0 {
             pos.y += vel.y * dt;
-            let hits = get_intersecting_blocks(pos, collider, &world);
-            if !hits.is_empty() {
+            if let Some(bound_y) = get_intersecting_bound(pos, collider, &world, Axis::Y, vel.y > 0.0) {
                 if vel.y > 0.0 {
-                    let ceil_y = hits.iter().map(|b| b.min.y).fold(f32::INFINITY, f32::min);
+                    let ceil_y = bound_y;
                     pos.y = ceil_y - collider.max_offset.y - EPSILON;
                 } else {
-                    let ground_y = hits.iter().map(|b| b.max.y).fold(f32::NEG_INFINITY, f32::max);
+                    let ground_y = bound_y;
                     pos.y = ground_y - collider.min_offset.y; // Precise grounding, min_offset is typically 0 for Y
                     ground.on_ground = true;
                 }
