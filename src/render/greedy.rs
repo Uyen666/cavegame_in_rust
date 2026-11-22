@@ -407,24 +407,43 @@ pub fn mesh_dirty_chunks(
             continue;
         }
 
+        let mut cached_heightmaps: [Option<std::sync::Arc<[i32; 1024]>>; 9] = std::array::from_fn(|_| None);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let col = IVec2::new(chunk_pos.x + dx, chunk_pos.z + dz);
+                let col_idx = ((dx + 1) * 3 + (dz + 1)) as usize;
+                cached_heightmaps[col_idx] = world_manager.heightmap_cache.get(&col).cloned();
+            }
+        }
+
         let is_smooth_lighting = config.smooth_lighting;
         let seed = world_manager.seed;
         let task = thread_pool.spawn(async move {
-            let fbm = noise::Fbm::<noise::Perlin>::new(seed);
-            let generator = crate::world::generator::TerrainGenerator {
-                noise_provider: crate::world::TerrainNoise(fbm),
-            };
-            
-            // 🚀 構建棧快取：以極速雙向界限窄幅掃描一次性填充 34x34 的 2D 扁平陣列 (保證精確地表高度)
             let mut surface_heights = Box::new([0i32; 1156]);
             let base_x = chunk_pos.x * 32;
             let base_z = chunk_pos.z * 32;
+            let mut generator_opt = None;
+
             for lz in -1..=32 {
+                let (col_dz, bz) = if lz < 0 { (-1, (lz + 32) as usize) } else if lz >= 32 { (1, (lz - 32) as usize) } else { (0, lz as usize) };
                 for lx in -1..=32 {
-                    let gx = base_x + lx;
-                    let gz = base_z + lz;
+                    let (col_dx, bx) = if lx < 0 { (-1, (lx + 32) as usize) } else if lx >= 32 { (1, (lx - 32) as usize) } else { (0, lx as usize) };
+                    let col_idx = ((col_dx + 1) * 3 + (col_dz + 1)) as usize;
                     let idx = ((lz + 1) * 34 + (lx + 1)) as usize;
-                    surface_heights[idx] = generator.get_max_surface_y(gx, gz);
+
+                    if let Some(hmap) = &cached_heightmaps[col_idx] {
+                        surface_heights[idx] = hmap[bx + bz * 32];
+                    } else {
+                        let gen = generator_opt.get_or_insert_with(|| {
+                            let fbm = noise::Fbm::<noise::Perlin>::new(seed);
+                            crate::world::generator::TerrainGenerator {
+                                noise_provider: crate::world::TerrainNoise(fbm),
+                            }
+                        });
+                        let gx = base_x + lx;
+                        let gz = base_z + lz;
+                        surface_heights[idx] = gen.get_max_surface_y(gx, gz);
+                    }
                 }
             }
             

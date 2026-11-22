@@ -395,7 +395,7 @@ pub fn update_chunks(
             crate::world::lighting::propagate_sky_light(&chunk_buffer, &mut light_buffer);
 
             let chunk_data_fluid = fluid_buffer.as_ref().map(|b| b.to_vec());
-            (pos, ChunkData { buffer: chunk_buffer, fluid_buffer: chunk_data_fluid }, light_buffer, non_air_count, Box::new(max_surface_y_map))
+            (pos, ChunkData { buffer: chunk_buffer, fluid_buffer: chunk_data_fluid }, light_buffer, non_air_count, std::sync::Arc::new(max_surface_y_map))
         });
 
         commands.spawn(GeneratingChunk(task));

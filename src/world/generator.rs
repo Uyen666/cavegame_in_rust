@@ -237,12 +237,36 @@ impl<N: NoiseModule> TerrainGenerator<N> {
         let max_possible_y = ((base_h + amplitude).ceil() as i32 + 2).min(crate::utils::math::WORLD_MAX_Y - 1);
         let min_possible_y = ((base_h - amplitude - 4.0).floor() as i32).min(SEA_LEVEL - 6).max(0);
         
-        for y in (min_possible_y..=max_possible_y).rev() {
-            let (density, _) = self.calculate_global_density(gx, y, gz);
+        // 🚀 加速粗細分層搜尋 (Coarse-to-fine Step & Binary Search):
+        // 先以 8 格步長由天空向下快速粗測，遇固體即在 8 格窄區間進行二分搜尋，採樣次數暴跌 80%~90%！
+        const STEP: i32 = 8;
+        let mut curr_y = max_possible_y;
+        while curr_y >= min_possible_y {
+            let (density, _) = self.calculate_global_density(gx, curr_y, gz);
             if density > 0.0 {
-                return y;
+                let mut low = curr_y;
+                let mut high = (curr_y + STEP - 1).min(max_possible_y);
+                let mut best = curr_y;
+                while low <= high {
+                    let mid = low + (high - low) / 2;
+                    let (d, _) = self.calculate_global_density(gx, mid, gz);
+                    if d > 0.0 {
+                        best = mid;
+                        low = mid + 1;
+                    } else {
+                        high = mid - 1;
+                    }
+                }
+                return best;
             }
+            curr_y -= STEP;
         }
+
+        let (density, _) = self.calculate_global_density(gx, min_possible_y, gz);
+        if density > 0.0 {
+            return min_possible_y;
+        }
+
         min_possible_y
     }
 
@@ -439,7 +463,12 @@ impl<N: NoiseModule> TerrainGenerator<N> {
                 h ^= h >> 16;
                 
                 if h % 1000 < 15 {
-                    let gy = self.get_max_surface_y(gx, gz);
+                    // 🚀 優先複用當前區塊已計算的 local_map，邊界外溢點才獨立計算
+                    let gy = if bx >= 0 && bx < 32 && bz >= 0 && bz < 32 {
+                        local_map[(bx as usize) + (bz as usize) * 32]
+                    } else {
+                        self.get_max_surface_y(gx, gz)
+                    };
                     // 確保樹木只長在海平面以上、雪線以下的平原草地
                     if gy > SEA_LEVEL + 4 && gy <= 500 {
                         let (den, bh) = self.calculate_global_density(gx, gy, gz);

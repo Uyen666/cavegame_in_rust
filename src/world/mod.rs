@@ -77,7 +77,7 @@ impl Plugin for WorldPlugin {
 }
 
 #[derive(Component)]
-pub struct GeneratingChunk(pub Task<(IVec3, ChunkData, ChunkLightBuffer, u16, Box<[i32; 1024]>)>);
+pub struct GeneratingChunk(pub Task<(IVec3, ChunkData, ChunkLightBuffer, u16, std::sync::Arc<[i32; 1024]>)>);
 
 
 
@@ -111,7 +111,7 @@ pub struct WorldManager {
     pub vacuum_chunks: HashSet<IVec3>, // 已確認為純空氣的區塊，不需重複加載
     pub world_type: WorldType,
     pub seed: u32,
-    pub heightmap_cache: HashMap<IVec2, Box<[i32; 1024]>>,
+    pub heightmap_cache: HashMap<IVec2, std::sync::Arc<[i32; 1024]>>,
     pub dirty_chunks_for_meshing: std::collections::HashSet<IVec3>,
     pub fluid_queue: std::collections::VecDeque<IVec3>,
 }
