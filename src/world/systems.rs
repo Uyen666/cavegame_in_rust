@@ -543,34 +543,54 @@ pub fn poll_loading_chunks(
             let mut lighting_queue = std::collections::VecDeque::new();
             for offset in offsets {
                 let neighbor_pos = chunk_pos + offset;
-                if world_manager.chunks.contains_key(&neighbor_pos) {
+                if let (Some(this_entry), Some(neighbor_entry)) = (world_manager.chunks.get(&chunk_pos), world_manager.chunks.get(&neighbor_pos)) {
                     let (dx, dy, dz) = (offset.x, offset.y, offset.z);
-                    let mut start_x = 0; let mut end_x = 32;
-                    let mut start_y = 0; let mut end_y = 32;
-                    let mut start_z = 0; let mut end_z = 32;
+                    let (start_x, end_x, nx_val) = match dx {
+                        1 => (31, 32, Some(0)),
+                        -1 => (0, 1, Some(31)),
+                        _ => (0, 32, None),
+                    };
+                    let (start_y, end_y, ny_val) = match dy {
+                        1 => (31, 32, Some(0)),
+                        -1 => (0, 1, Some(31)),
+                        _ => (0, 32, None),
+                    };
+                    let (start_z, end_z, nz_val) = match dz {
+                        1 => (31, 32, Some(0)),
+                        -1 => (0, 1, Some(31)),
+                        _ => (0, 32, None),
+                    };
 
-                    if dx == 1 { start_x = 31; end_x = 32; }
-                    if dx == -1 { start_x = 0; end_x = 1; }
-                    if dy == 1 { start_y = 31; end_y = 32; }
-                    if dy == -1 { start_y = 0; end_y = 1; }
-                    if dz == 1 { start_z = 31; end_z = 32; }
-                    if dz == -1 { start_z = 0; end_z = 1; }
+                    let this_blocks = &this_entry.buffer.blocks;
+                    let this_lights = &this_entry.light_buffer;
+                    let n_blocks = &neighbor_entry.buffer.blocks;
+                    let n_lights = &neighbor_entry.light_buffer;
+
+                    let base_gx = chunk_pos.x * 32;
+                    let base_gy = chunk_pos.y * 32;
+                    let base_gz = chunk_pos.z * 32;
 
                     for y in start_y..end_y {
+                        let ny = ny_val.unwrap_or(y);
                         for z in start_z..end_z {
+                            let nz = nz_val.unwrap_or(z);
                             for x in start_x..end_x {
-                                let global_pos = IVec3::new(chunk_pos.x * 32 + x, chunk_pos.y * 32 + y, chunk_pos.z * 32 + z);
-                                let n_global_pos = global_pos + offset;
+                                let nx = nx_val.unwrap_or(x);
 
-                                let this_block = world_manager.get_block_global(global_pos);
-                                let n_block   = world_manager.get_block_global(n_global_pos);
+                                let this_idx = x + y * 32 + z * 1024;
+                                let n_idx = nx + ny * 32 + nz * 1024;
 
-                                let light   = world_manager.get_sky_light_global(global_pos);
-                                let n_light = world_manager.get_sky_light_global(n_global_pos);
+                                let this_block = this_blocks[this_idx];
+                                let n_block = n_blocks[n_idx];
+
+                                let light = this_lights.get_sky_light(this_idx);
+                                let n_light = n_lights.get_sky_light(n_idx);
 
                                 if light > 1 && n_light < light - 1 && n_block == BlockType::Air {
+                                    let global_pos = IVec3::new(base_gx + x as i32, base_gy + y as i32, base_gz + z as i32);
                                     lighting_queue.push_back(global_pos);
                                 } else if n_light > 1 && light < n_light - 1 && this_block == BlockType::Air {
+                                    let n_global_pos = IVec3::new(base_gx + x as i32 + offset.x, base_gy + y as i32 + offset.y, base_gz + z as i32 + offset.z);
                                     lighting_queue.push_back(n_global_pos);
                                 }
                             }
