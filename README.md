@@ -1,26 +1,53 @@
-# ⛏️ CaveGame (體素遊戲引擎)
+<h1 align="center">CaveGame</h1>
 
-[![Rust](https://img.shields.io/badge/Language-Rust_2021-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![Bevy](https://img.shields.io/badge/Engine-Bevy_0.14-blue.svg?style=flat-square)](https://bevyengine.org/)
-[![Graphics](https://img.shields.io/badge/API-wgpu_(Vulkan%2FDirectX12)-red.svg?style=flat-square)](https://wgpu.rs/)
-[![Architecture](https://img.shields.io/badge/Architecture-ECS-brightgreen.svg?style=flat-square)]()
+<p align="center">
+  <strong>High-Performance 3D Voxel Game Engine Built with Rust &amp; Bevy (wgpu / WGSL)</strong><br />
+  基於 Rust 與 Bevy 0.14 ECS 打造的無 GC 高效能 3D 體素遊戲引擎與硬核生存開放世界
+</p>
 
-**CaveGame** 是一款基於 **Rust** 語言與 **Bevy 0.14** ECS 遊戲引擎開發的高效能 3D 體素（Voxel）遊戲引擎與開放世界開發專案。
+<p align="center">
+  <img src="https://img.shields.io/badge/Language-Rust_2021-orange.svg?style=flat-square&logo=rust" alt="Rust" />
+  <img src="https://img.shields.io/badge/Engine-Bevy_0.14-blue.svg?style=flat-square&logo=bevy" alt="Bevy 0.14" />
+  <img src="https://img.shields.io/badge/Graphics-wgpu_(Vulkan%2FDX12%2FMetal)-red.svg?style=flat-square" alt="wgpu" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-brightgreen.svg?style=flat-square" alt="MIT License" /></a>
+</p>
 
-本專案旨在榨乾現代硬體效能，全盤棄用傳統低效體素渲染與離散碰撞，採用 **無垃圾回收 (GC-Free)** 機制、**工業級梯度貪婪網格 (AO-Aware Gradient Greedy Meshing)**、** Swept AABB 連續碰撞消解 (CCD)**、**3D 環形非同步區塊加載管線** 以及 **智慧動態流體物理**，打造媲美原版 Minecraft 且極致絲滑的 3D 體素世界。
+<p align="center">
+  <a href="#-english">English</a> · <a href="#-繁體中文">繁體中文</a> · <a href="Current.md">Architecture Blueprint</a> · <a href="physic.md">Physics Notes</a>
+</p>
+
+---
+
+## 🇺🇸 English
+
+### Overview
+
+**CaveGame** is a GC-free 3D voxel game engine and open-world survival sandbox written in **Rust** on top of **Bevy 0.14 (ECS)** and custom **WGSL** shaders. Instead of naive per-block meshes and discrete collision checks, it implements production-oriented voxel systems from scratch:
+
+- **Modern Voxel Rendering Pipeline**: 1 draw call per `32×32×32` chunk, **AO-Aware Gradient Greedy Meshing** (80%–99% vertex reduction), 32-bit vertex bit-packing, dual Sky/Block BFS lighting, procedural WGSL edge padding (zero T-junction cracks), and GPU-morphed 3D torches.
+- **Continuous Collision & Physics**: **Swept AABB CCD** with axis-separated `X → Z → Y` resolution for smooth wall-sliding, crouching (`1.2m`), bunny hopping, fluid buoyancy, and waterfall climbing.
+- **Infinite Async World & RLE Storage**: Lock-free data-driven `BLOCK_DEFINITIONS` registry, sparse chunk allocation with vacuum culling, ring-sorted `AsyncComputeTaskPool` terrain generation, and asynchronous **RLE** world persistence.
+- **Dynamic Fluids & Hardcore Survival**: 5-block lookahead fluid simulation, gravity-driven tree felling (`Timber`), pitch-black nights with 180s torch burn-out, player vitals (stamina, thirst, body temperature, wetness, encumbrance), and deep-cave roof collapse physics requiring oak log supports.
+
+### Quick Start
+
+Prerequisites: [Rust Stable (1.75+)](https://www.rust-lang.org/tools/install) and a Vulkan / DirectX 12 / Metal capable GPU.
+
+```bash
+git clone https://github.com/Uyen666/cavegame_in_rust.git
+cd cavegame_in_rust
+
+# Run in release mode for full frame rate
+cargo run --release
+```
+
+*(Dependencies are compiled with `opt-level = 3` in dev profile via `Cargo.toml`, so `cargo run` is also playable during development.)*
 
 ---
 
-## 📌 目錄 (Table of Contents)
-- [核心技術亮點](#-核心技術亮點-key-features)
-- [系統架構與目錄結構](#-系統架構與目錄結構-system-architecture)
-- [遊戲控制與操作說明](#-遊戲控制與操作說明-controls--usage)
-- [快速開始與建置指南](#-快速開始與建置指南-getting-started)
-- [核心模組技術細節](#-核心模組技術細節-technical-deep-dive)
-- [🚀 未來發展規劃 (Roadmap)](#-未來發展規劃-future-roadmap)
-- [📄 技術文件導覽](#-技術文件導覽-documentation)
+## 🇹🇼 繁體中文
 
----
+**CaveGame** 是一款基於 **Rust** 語言與 **Bevy 0.14** ECS 遊戲引擎開發的高效能 3D 體素（Voxel）遊戲引擎與開放世界開發專案。本專案採用無垃圾回收（GC-Free）架構，實作 **AO 輔助型梯度貪婪網格化**、**Swept AABB 連續碰撞（CCD）**、**3D 環形非同步區塊加載管線** 與 **智慧動態流體／硬核生存物理**。
 
 ## ⚡ 核心技術亮點 (Key Features)
 
@@ -156,7 +183,7 @@ CaveGame/
 
 ---
 
-## 🔮 🚀 未來發展規劃 (Future Roadmap)
+## 🚀 未來發展規劃 (Future Roadmap)
 
 CaveGame 目前已完成核心引擎底層（渲染、物理、存檔、流體、UI），未來將持續擴充豐富的遊戲性與系統模組：
 
@@ -194,14 +221,14 @@ CaveGame 目前已完成核心引擎底層（渲染、物理、存檔、流體�
 ## 📄 技術文件導覽 (Documentation)
 
 詳細的架構說明與物理推導可參考專案內包含的技術文檔：
-- 📘 [Current.md](file:///c:/Users/%E6%9E%97%E5%B0%9A%E6%A5%B7/Desktop/RUST/CaveGame/Current.md) — 體素引擎最新完全體架構藍圖與技術規範
-- 📙 [physic.md](file:///c:/Users/%E6%9E%97%E5%B0%9A%E6%A5%B7/Desktop/RUST/CaveGame/physic.md) — Swept AABB 碰撞與 Kinematics 物理引擎技術專題
+- 📘 [Current.md](Current.md) — 體素引擎最新完全體架構藍圖與技術規範
+- 📙 [physic.md](physic.md) — Swept AABB 碰撞與 Kinematics 物理引擎技術專題
 
 ---
 
 ## 📜 許可證 (License)
 
-本專案採用 **MIT License** 開源許可。詳情請參閱 `LICENSE` 檔案。
+本專案採用 **[MIT License](LICENSE)** 開源許可。
 
 ## 最新進度 (2026/08/08)
 - **核心 ItemStack 與通用 Inventory 背包模型**: 完成物品堆疊與耐久度模型，徹底重構玩家 Hotbar 為 36 格 ECS Component `Inventory`，實作零數量與碎裂剛性清空。
