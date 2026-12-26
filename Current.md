@@ -37,6 +37,7 @@ src/
 │   └── math.rs     (全域坐標轉換、區塊索引映射、3D DDA 體素射線步進與基礎數學常數)
 └── world/          (核心世界資料結構與管理系統)
     ├── mod.rs      (WorldManager、區塊 3D 動態加載/卸載生命週期調度與真理之源)
+    ├── biome.rs    (Whittaker 雙軸氣候模型：溫度場、降水場、海拔直減率與 5 大生態系分類)
     ├── systems.rs  (Bevy ECS 系統分流：處理實體生成、網格髒污追蹤與非同步加載輪詢)
     ├── chunk.rs    (Chunk 實體結構與 1D 扁平化 ChunkBuffer，儲存方塊資料)
     ├── collapse.rs (地質結構穩定度、礦坑木支架與覆岩應力坍塌物理)
@@ -445,3 +446,9 @@ src/
       2. 導入坡度自適應著色：在陡峭坡度（`slope > 45°`）自動將頂面過渡至風化岩石，消滅亮綠頂面與深黑側壁 3:1 的極端對比，徹底消滅斑馬橫紋與摩爾干涉！
   - **著色器 Prepass 深度防禦同步**:
     - 在 `lod.wgsl` 的 `PREPASS_PIPELINE` 補齊 `if dist < env.near_voxel_radius { discard; }`，防止深度緩衝區在近景發生交錯。
+
+- **12/26 Layer 0 收尾與 Layer 1 Whittaker 雙軸氣候、5 大生態系與 2.0km LOD 全域同步**:
+  - **新增生態系方塊與材質（Texture2DArray 擴展至 30 層，維持 5-bit `0..31` 打包規格）**：新增 `Clay`、`Snow`、`Mud`、`Sandstone`、`SpruceLog`、`SpruceLeaves` 方塊與對應物品／3D 等軸預覽／碎屑色，並於 `voxel.wgsl` 支援雲杉針葉深綠著色與 `greedy.rs` Fancy Leaves 雙向切面渲染。
+  - **單一真理雙軸氣候模組 (`src/world/biome.rs`)**：實裝 `sample_climate` 與 `classify_biome`，以獨立域偏移噪聲計算海平面溫度與降水量，結合海拔直減率（`0.075 °C/格`）劃分 `Desert`、`Plains`、`TemperateForest`、`Swamp`、`SnowyTaiga` 五大群系；`WorldManager` 內建 `Arc<TerrainNoise>` 快取提供零分配即時查詢。
+  - **地形地層、河岸生黏土與雲杉針葉林 (`src/world/generator.rs`)**：水岸與沼澤沉積 4×4 自然斑塊 `Clay` 與 `Mud`；沙漠表層為 `Sand`、深層 3–4 格為 `Sandstone` 阻斷無限滑坡；寒帶與高山雪線以上覆蓋 `Snow`，並生成圓錐形層疊樹冠雲杉（`SpruceLog` + `SpruceLeaves`）；`tree.rs` 與 `collapse.rs` 全面支援 `SpruceLog` 倒木物理與礦坑支護。
+  - **2.0km LOD 同步與生理／F3 整合 (`lod.rs`, `vitals.rs`, `debug.rs`)**：LOD 微體素階梯共用 `sample_climate` 同步著色與樹冠密度，消除 320m 交界色塊斷層；`PlayerVitals` 接入環境溫差（零下失溫需火把取暖、高溫沙漠加速口渴與風乾），F3 Debug HUD 顯示即時群系、環境氣溫與降水率；全專案 78 項單元測試 100% 通過。

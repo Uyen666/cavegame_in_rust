@@ -14,9 +14,9 @@
 | **植被物理** | **Dynamic Trees**<br>**HT's TreeChop**<br>**Physics Mod** | 樹幹劈砍物理缺口、底座連帶傾倒、剛體角加速度、樹冠碰撞碎裂 | ✅ **【已實裝基礎體系】底座連帶傾倒、剛體力學角加速度與撞地碎裂** |
 | **掉落物物理** | **Dropz**<br>**Physics Mod** | 3D 實體掉落、平躺伏地 (Flat Resting)、水體密度浮沉、重力彈跳 | ✅ **【已實裝註冊表體系】3D 掉落物註冊表、木質浮水、金屬沉底與平躺** |
 | **土力與地質** | **Realistic Block Physics**<br>**TerraFirmaCraft (TFC)** | 安息角滑坡 (Angle of Repose)、坍塌前兆落塵震顫與頂板跨度支護 | ✅ **【已實裝基礎體系】沙土垂直重力、安息角滑坡與 1.2s 坍塌落塵預警** |
-| **宏觀板塊地形** | **Tectonic**<br>**Terralith**<br>**Continents** | 連續大陸板塊 (Coherent Continents)、超深海盆海溝、階梯台地、峽谷沖切 | ⏳ **【下一階段首要指標・Layer 0】海平面基準設定、大陸海洋宏觀噪聲、峽谷與海溝** |
-| **水文流域與水系** | **Streams Reflowing**<br>**Dynamic Waters**<br>**Fluid Physics** | D8 水流匯流 (Flow Routing)、高海拔湖泊、奔流瀑布、河床沙灘黏土沉積 | ⏳ **【下一階段首要指標・Layer 0】自然水生成（寫入 fluid_buffer）、水岸沉積沙灘與生黏土** |
-| **雙軸氣候與生態** | **TerraFirmaCraft (TFC)**<br>**Whittaker Biome Model** | 溫度場 (Temp) + 降水場 (Rainfall)、海拔直減率 (Lapse Rate)、多樣化植被生態群系 | ⏳ **【下一階段指標・Layer 1】雙軸連續噪聲場、垂直氣候分異、5 大基礎生態系** |
+| **宏觀板塊地形** | **Tectonic**<br>**Terralith**<br>**Continents** | 連續大陸板塊 (Coherent Continents)、超深海盆海溝、階梯台地、峽谷沖切 | ✅ **【已實裝・Layer 0】1024 宏觀世界、`SEA_LEVEL = 256`、C1 連續大陸架、深海海溝與峽谷侵蝕** |
+| **水文流域與水系** | **Streams Reflowing**<br>**Dynamic Waters**<br>**Fluid Physics** | D8 水流匯流 (Flow Routing)、高海拔湖泊、奔流瀑布、河床沙灘黏土沉積 | ✅ **【已實裝・Layer 0】自然水生成（寫入 `fluid_buffer`）、高山懸崖瀑布、水岸沙灘／礫石與生黏土 (`Clay`) 沉積** |
+| **雙軸氣候與生態** | **TerraFirmaCraft (TFC)**<br>**Whittaker Biome Model** | 溫度場 (Temp) + 降水場 (Rainfall)、海拔直減率 (Lapse Rate)、多樣化植被生態群系 | ✅ **【已實裝・Layer 1】共用 `biome.rs` 雙軸氣候場、海拔直減率、5 大生態系（沙漠／草原／橡木林／沼澤／寒帶雲杉雪峰）、近遠景 LOD 同步與生理環境溫差連動** |
 | **天文日曆與四季** | **Serene Seasons** | 天文日曆 (Calendar)、四季平滑更替、夏熱冬寒、冬季雪線下移、水面結冰與春季融雪 | ⏳ **【下一階段指標・Layer 2】GameCalendar 系統、四季溫度餘弦偏移、水冰相變** |
 | **動態天氣與大氣** | **Weather, Storms & Tornadoes**<br>**Cold Sweat** | 晴/陰/雨/雪/雷暴狀態機、降雨粒子、露天接雨水解渴、雨雪淋濕失溫 (Wetness) | ⏳ **【下一階段指標・Layer 3】動態天氣調度器、雨雪視效與玩家生理環境驅動** |
 | **微氣候與體溫** | **Cold Sweat**<br>**Tough As Nails** | 熱擴散對流、日照遮蔭溫差、室內洞穴保溫、體溫失溫/中暑視效 | 🟡 **【已實裝核心狀態機】玩家五大生理體徵 (體溫/口渴/耐力/濕度/負重)** |
@@ -43,7 +43,7 @@
 ---
 
 ### 2. 🌍 宏觀板塊大陸與地形生成 (Tectonic & Continents)
-* **當前狀態**：⏳ **【下一階段指標・Layer 0】**
+* **當前狀態**：✅ **【已實裝・Layer 0】（`SEA_LEVEL = 256`，1024 宏觀世界）**
 * **主要參考模組**：
   * **Tectonic (The Everest Update)**：
     * 擺脫 Minecraft 傳統 50/50 碎片化破碎噪聲，生成跨越數千方塊的**廣袤連續大陸（Coherent Continents）**與**深海大洋（Deep Trench Oceans）**；
@@ -64,7 +64,7 @@
 ---
 
 ### 3. 🌊 水文流域網、動態奔流與自然水生成 (Streams & Natural Hydrology)
-* **當前狀態**：⏳ **【下一階段指標・Layer 0】（底層流體 CA、Shader 與水物理已就緒，缺世界生成注入）**
+* **當前狀態**：✅ **【已實裝・Layer 0】（自然水生成、高山懸崖瀑布與水岸沙礫／生黏土 `Clay` 沉積已就緒）**
 * **主要參考模組**：
   * **Streams Reflowing / Dynamic Waters**：
     * 採用 **D8 匯流路由演算法（D8 Flow-Routing）**，河流源自高山泉眼，沿地形落差一路向下奔流，沿途形成瀑布（Waterfalls）、跌水階梯潭（Pools）與峽谷激流，最後匯入低地大河與海洋；
@@ -83,7 +83,7 @@
 ---
 
 ### 4. 🌿 Whittaker 雙軸氣候與真實生態系 (TFC Climate & Whittaker Biomes)
-* **當前狀態**：⏳ **【下一階段指標・Layer 1】**
+* **當前狀態**：✅ **【已實裝・Layer 1】（`src/world/biome.rs`、`generator.rs`、`lod.rs`、`vitals.rs` 與 F3 Debug 全域同步）**
 * **主要參考模組**：
   * **TerraFirmaCraft (TFC Climate System)**：
     * 根據真實地理學建立**年均溫度 (Temperature, °C)** 與 **年均降雨量 (Rainfall / Moisture, mm)** 雙軸連續場；

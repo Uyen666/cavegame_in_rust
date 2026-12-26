@@ -19,6 +19,12 @@ pub enum ItemType {
     IronOre = 9,
     Glass = 10,
     Torch = 11,
+    Clay = 12,
+    Snow = 13,
+    Mud = 14,
+    Sandstone = 15,
+    SpruceLog = 16,
+    SpruceLeaves = 17,
 
     // Materials / Drops
     Coal = 100,
@@ -61,6 +67,12 @@ impl ItemType {
             BlockType::IronOre => Some(ItemType::IronOre),
             BlockType::Glass => Some(ItemType::Glass),
             BlockType::Torch | BlockType::TorchWallN | BlockType::TorchWallS | BlockType::TorchWallE | BlockType::TorchWallW => Some(ItemType::Torch),
+            BlockType::Clay => Some(ItemType::Clay),
+            BlockType::Snow => Some(ItemType::Snow),
+            BlockType::Mud => Some(ItemType::Mud),
+            BlockType::Sandstone => Some(ItemType::Sandstone),
+            BlockType::SpruceLog => Some(ItemType::SpruceLog),
+            BlockType::SpruceLeaves => Some(ItemType::SpruceLeaves),
         }
     }
 
@@ -77,6 +89,12 @@ impl ItemType {
             ItemType::IronOre => Some(BlockType::IronOre),
             ItemType::Glass => Some(BlockType::Glass),
             ItemType::Torch => Some(BlockType::Torch),
+            ItemType::Clay => Some(BlockType::Clay),
+            ItemType::Snow => Some(BlockType::Snow),
+            ItemType::Mud => Some(BlockType::Mud),
+            ItemType::Sandstone => Some(BlockType::Sandstone),
+            ItemType::SpruceLog => Some(BlockType::SpruceLog),
+            ItemType::SpruceLeaves => Some(BlockType::SpruceLeaves),
             _ => None,
         }
     }
@@ -97,7 +115,7 @@ pub fn get_block_drop(block: BlockType) -> Option<ItemType> {
         _ => match block {
             BlockType::Grass => Some(ItemType::Dirt),
             BlockType::CoalOre => Some(ItemType::Coal),
-            BlockType::OakLeaves => Some(ItemType::Stick),
+            BlockType::OakLeaves | BlockType::SpruceLeaves => Some(ItemType::Stick),
             BlockType::Gravel => Some(ItemType::Flint),
             other => ItemType::from_block(other),
         },
@@ -165,6 +183,12 @@ impl ItemRegistry {
             ItemType::IronOre => ("Iron Ore", ItemKind::Block(BlockType::IronOre), 64, ItemPhysicsProperties::default()),
             ItemType::Glass => ("Glass", ItemKind::Block(BlockType::Glass), 64, ItemPhysicsProperties::default()),
             ItemType::Torch => ("Torch", ItemKind::Block(BlockType::Torch), 64, ItemPhysicsProperties { is_emissive: true, ..default() }),
+            ItemType::Clay => ("Clay", ItemKind::Block(BlockType::Clay), 64, ItemPhysicsProperties::default()),
+            ItemType::Snow => ("Snow", ItemKind::Block(BlockType::Snow), 64, ItemPhysicsProperties::default()),
+            ItemType::Mud => ("Mud", ItemKind::Block(BlockType::Mud), 64, ItemPhysicsProperties::default()),
+            ItemType::Sandstone => ("Sandstone", ItemKind::Block(BlockType::Sandstone), 64, ItemPhysicsProperties::default()),
+            ItemType::SpruceLog => ("Spruce Log", ItemKind::Block(BlockType::SpruceLog), 64, ItemPhysicsProperties { buoyancy: 18.0, ..default() }),
+            ItemType::SpruceLeaves => ("Spruce Leaves", ItemKind::Block(BlockType::SpruceLeaves), 64, ItemPhysicsProperties { buoyancy: 18.0, ..default() }),
 
             ItemType::Coal => ("Coal", ItemKind::Material, 64, ItemPhysicsProperties { scale: Vec3::new(0.24, 0.08, 0.24), half_height: 0.04, flat_resting: true, ..default() }),
             ItemType::IronIngot => ("Iron Ingot", ItemKind::Material, 64, ItemPhysicsProperties { scale: Vec3::new(0.28, 0.08, 0.20), half_height: 0.04, flat_resting: true, ..default() }),

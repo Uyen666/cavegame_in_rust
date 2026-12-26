@@ -606,20 +606,20 @@ fn generate_greedy_mesh(
                         let (gp_air, block, normal) = if normal_dir == 1 {
                             // b0 朝向 b1 繪製 (+1 面)
                             let draws = (b0 != BlockType::Air && !b0.is_torch())
-                                && (b1 == BlockType::Air || b1.is_torch() || !b1.is_opaque() || (b0 == BlockType::OakLeaves && b1 == BlockType::OakLeaves))
+                                && (b1 == BlockType::Air || b1.is_torch() || !b1.is_opaque() || (b0.is_leaves() && b1.is_leaves()))
                                 && !(b0 == b1 && b0 == BlockType::Glass);
                             if draws && slice >= 0 {
-                                (if b1 == BlockType::OakLeaves { gp0 } else { gp1 }, b0, 1)
+                                (if b1.is_leaves() { gp0 } else { gp1 }, b0, 1)
                             } else {
                                 (IVec3::ZERO, BlockType::Air, 0)
                             }
                         } else {
                             // b1 朝向 b0 繪製 (-1 面)
                             let draws = (b1 != BlockType::Air && !b1.is_torch())
-                                && (b0 == BlockType::Air || b0.is_torch() || !b0.is_opaque() || (b0 == BlockType::OakLeaves && b1 == BlockType::OakLeaves))
+                                && (b0 == BlockType::Air || b0.is_torch() || !b0.is_opaque() || (b0.is_leaves() && b1.is_leaves()))
                                 && !(b0 == b1 && b0 == BlockType::Glass);
                             if draws && slice < chunk_size_i - 1 {
-                                (if b0 == BlockType::OakLeaves { gp1 } else { gp0 }, b1, -1)
+                                (if b0.is_leaves() { gp1 } else { gp0 }, b1, -1)
                             } else {
                                 (IVec3::ZERO, BlockType::Air, 0)
                             }

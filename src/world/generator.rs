@@ -16,6 +16,9 @@ pub trait NoiseModule: Send + Sync {
     fn sample_3d(&self, x: f64, y: f64, z: f64) -> f32;
 }
 
+use crate::world::biome::{
+    self, Biome, ClimateSample, ELEVATION_LAPSE_RATE, SNOWLINE_TEMP_C,
+};
 use crate::world::voxel::BlockType;
 
 #[derive(Clone)]
@@ -258,23 +261,68 @@ impl<N: NoiseModule> TerrainGenerator<N> {
         min_possible_y
     }
 
+    /// Samples deterministic climate `(base_temp_c, temp_c, rainfall, biome)` at `(gx, gy, gz)`.
+    #[inline]
+    pub fn sample_climate(&self, gx: i32, gy: i32, gz: i32) -> ClimateSample {
+        biome::sample_climate(&self.noise_provider, gx, gy, gz)
+    }
+
+    #[allow(dead_code)]
     pub fn resolve_block_type(&self, gy: i32, density: f32, base_h: f32, local_by: usize, y_densities: &[f32]) -> BlockType {
+        let climate = self.sample_climate(0, gy, 0);
+        self.resolve_block_type_with_climate(0, gy, 0, density, base_h, local_by, y_densities, climate)
+    }
+
+    /// Resolves the `BlockType` at `(gx, gy, gz)` using pre-evaluated density column and Whittaker climate.
+    pub fn resolve_block_type_with_climate(
+        &self,
+        gx: i32,
+        gy: i32,
+        gz: i32,
+        density: f32,
+        base_h: f32,
+        local_by: usize,
+        y_densities: &[f32],
+        climate: ClimateSample,
+    ) -> BlockType {
         if density <= 0.0 {
             return BlockType::Air;
         }
 
         let density_above = y_densities[local_by + 1];
+        // 4×4 自然斑塊雜湊，用於黏土礦床與沼澤泥地分佈
+        let patch_hash = ((gx >> 2) as u32)
+            .wrapping_mul(374761393)
+            ^ ((gz >> 2) as u32).wrapping_mul(668265263);
 
         // 頂層暴露在空氣中
         let is_surface = density_above <= 0.0;
         if is_surface {
-            // 🏔️ 超高海拔雪峰帶 (Y > 520)：強烈風化剝蝕，直接裸露花崗岩岩體！
+            // 🏔️ 超高海拔峰頂帶 (Y > 520)：低於雪線覆蓋積雪，否則風化裸露花崗岩
             if gy > 520 {
+                if climate.temp_c < SNOWLINE_TEMP_C && (gy > 560 || climate.temp_c < -3.0) {
+                    return BlockType::Snow;
+                }
                 return BlockType::Stone;
             }
 
-            // 🏖️ 水岸交界沉積帶 (SEA_LEVEL - 6 <= gy <= SEA_LEVEL + 4)：沙灘、礫石堆積！
+            // 🏖️ 水岸交界沉積帶 (SEA_LEVEL - 6 <= gy <= SEA_LEVEL + 4)：沙灘、礫石、生黏土與沼澤泥地！
             if gy <= SEA_LEVEL + 4 && gy >= SEA_LEVEL - 6 {
+                // 淺水與河岸生黏土沉積帶 (Clay Beds)
+                if gy <= SEA_LEVEL + 1 && gy >= SEA_LEVEL - 4 {
+                    if climate.biome == Biome::Swamp {
+                        return if patch_hash % 10 < 5 { BlockType::Clay } else { BlockType::Mud };
+                    }
+                    if climate.biome != Biome::Desert && climate.rainfall >= 0.42 && patch_hash % 10 < 3 {
+                        return BlockType::Clay;
+                    }
+                }
+                if climate.biome == Biome::Swamp && gy > SEA_LEVEL + 1 {
+                    return BlockType::Mud;
+                }
+                if climate.biome == Biome::SnowyTaiga && climate.temp_c < SNOWLINE_TEMP_C && gy > SEA_LEVEL {
+                    return BlockType::Snow;
+                }
                 if (gy + (base_h as i32)) % 3 == 0 {
                     return BlockType::Gravel;
                 }
@@ -289,21 +337,50 @@ impl<N: NoiseModule> TerrainGenerator<N> {
                 return BlockType::Stone;
             }
 
-            // 🌿 常規溫帶陸地與丘陵 (SEA_LEVEL + 4 < gy <= 520)：肥沃草地！
-            return BlockType::Grass;
+            // 🌍 陸地地表依 Whittaker 生態系分流 (SEA_LEVEL + 4 < gy <= 520)
+            return match climate.biome {
+                Biome::Desert => BlockType::Sand,
+                Biome::Swamp => {
+                    if gy <= SEA_LEVEL + 12 && patch_hash % 3 == 0 {
+                        BlockType::Mud
+                    } else {
+                        BlockType::Grass
+                    }
+                }
+                Biome::SnowyTaiga => {
+                    if climate.temp_c < SNOWLINE_TEMP_C {
+                        BlockType::Snow
+                    } else {
+                        BlockType::Grass
+                    }
+                }
+                Biome::Plains | Biome::TemperateForest => BlockType::Grass,
+            };
         }
 
-        // 泥土層（草地下方的 1~3 格）
-        for offset in 1..=3 {
+        // 表土下層（地表下方 1~4 格）
+        for offset in 1..=4 {
             if local_by + offset < y_densities.len() {
                 let is_near_air_interface = y_densities[local_by + offset] <= 0.0;
                 if is_near_air_interface {
-                    // 若在水岸沉積帶附近，下層亦多為沙子
-                    if gy <= SEA_LEVEL + 3 && gy >= SEA_LEVEL - 4 {
-                        return BlockType::Sand;
+                    if climate.biome == Biome::Desert && gy <= 520 {
+                        return if offset <= 2 { BlockType::Sand } else { BlockType::Sandstone };
                     }
-                    if gy <= 520 {
-                        return BlockType::Dirt;
+                    if offset <= 3 {
+                        if climate.biome == Biome::Swamp && gy <= SEA_LEVEL + 8 {
+                            return if gy <= SEA_LEVEL + 1 && patch_hash % 10 < 4 {
+                                BlockType::Clay
+                            } else {
+                                BlockType::Mud
+                            };
+                        }
+                        // 若在水岸沉積帶附近，下層亦多為沙子
+                        if gy <= SEA_LEVEL + 3 && gy >= SEA_LEVEL - 4 {
+                            return BlockType::Sand;
+                        }
+                        if gy <= 520 {
+                            return BlockType::Dirt;
+                        }
                     }
                 }
             }
@@ -350,14 +427,28 @@ impl<N: NoiseModule> TerrainGenerator<N> {
         let mut chunk_buffer = ChunkBuffer::default();
         for bz in 0..32 {
             for bx in 0..32 {
+                let gx = chunk_pos.x * 32 + bx as i32;
+                let gz = chunk_pos.z * 32 + bz as i32;
                 let col_offset = bx * 36 + bz * 36 * 32;
                 let y_densities = &density_cache[col_offset..(col_offset + 36)];
                 let base_h = base_h_cache[bx + bz * 32];
+                // 每根 (x, z) 柱僅採樣一次基礎海平面氣候，內部按高度直減率計算溫度
+                let sea_climate = self.sample_climate(gx, SEA_LEVEL, gz);
                 
                 for by in 0..32 {
                     let gy = chunk_pos.y * 32 + by as i32;
                     let density = y_densities[by];
-                    let block_type = self.resolve_block_type(gy, density, base_h, by, y_densities);
+                    let elev = (gy - SEA_LEVEL).max(0) as f32;
+                    let temp_c = sea_climate.base_temp_c - elev * ELEVATION_LAPSE_RATE;
+                    let climate = ClimateSample {
+                        base_temp_c: sea_climate.base_temp_c,
+                        temp_c,
+                        rainfall: sea_climate.rainfall,
+                        biome: biome::classify_biome(temp_c, sea_climate.rainfall),
+                    };
+                    let block_type = self.resolve_block_type_with_climate(
+                        gx, gy, gz, density, base_h, by, y_densities, climate,
+                    );
                     chunk_buffer.blocks[bx + by * 32 + bz * 1024] = block_type;
                 }
             }
@@ -439,8 +530,8 @@ impl<N: NoiseModule> TerrainGenerator<N> {
             }
         }
 
-        // 🌲 【跨區塊樹木生成系統】
-        // 僅在開闊陸地平原與林地 (SEA_LEVEL + 4 < gy <= 500 且為 Grass) 植樹
+        // 🌲 【跨區塊生態系樹木生成系統】
+        // 依 Whittaker 群系密度與樹種分流：沙漠無樹、草原疏林、橡木林茂密、沼澤濕地樹、寒帶雲杉針葉林
         for bz in -2i32..34 {
             for bx in -2i32..34 {
                 let gx = chunk_pos.x * 32 + bx;
@@ -449,20 +540,78 @@ impl<N: NoiseModule> TerrainGenerator<N> {
                 let mut h = (gx as u32).wrapping_mul(374761393).wrapping_add((gz as u32).wrapping_mul(668265263));
                 h = (h ^ (h >> 13)).wrapping_mul(1274126177);
                 h ^= h >> 16;
-                
-                if h % 1000 < 15 {
+
+                let roll = h % 1000;
+                // 最大群系樹密度為 24/1000，其餘座標直接快速跳過
+                if roll < 24 {
                     // 🚀 優先複用當前區塊已計算的 local_map，邊界外溢點才獨立計算
                     let gy = if bx >= 0 && bx < 32 && bz >= 0 && bz < 32 {
                         local_map[(bx as usize) + (bz as usize) * 32]
                     } else {
                         self.get_max_surface_y(gx, gz)
                     };
-                    // 確保樹木只長在海平面以上、雪線以下的平原草地
-                    if gy > SEA_LEVEL + 4 && gy <= 500 {
+                    if gy > SEA_LEVEL + 1 && gy <= 500 {
+                        let climate = self.sample_climate(gx, gy, gz);
+                        if roll >= climate.biome.tree_chance_per_mille() {
+                            continue;
+                        }
+                        let min_y = if climate.biome == Biome::Swamp { SEA_LEVEL + 1 } else { SEA_LEVEL + 3 };
+                        if gy <= min_y {
+                            continue;
+                        }
+
                         let (den, bh) = self.calculate_global_density(gx, gy, gz);
-                        let top_block = self.resolve_block_type(gy, den, bh, 0, &[den, -1.0]); 
-                        
-                        if top_block == BlockType::Grass {
+                        let top_block = self.resolve_block_type_with_climate(
+                            gx, gy, gz, den, bh, 0, &[den, -1.0], climate,
+                        );
+
+                        if climate.biome.uses_spruce_trees() {
+                            // 🌲 寒帶雲杉針葉樹（圓錐形層疊樹冠）
+                            if matches!(top_block, BlockType::Snow | BlockType::Grass) && gy <= 490 {
+                                let tree_height = 5 + (h % 4) as i32; // 5..=8 格
+                                for ty in 1..=tree_height {
+                                    let world_y = gy + ty;
+                                    let local_y = world_y - chunk_pos.y * 32;
+                                    if bx >= 0 && bx < 32 && bz >= 0 && bz < 32 && local_y >= 0 && local_y < 32 {
+                                        let idx = (bx as usize) + (local_y as usize) * 32 + (bz as usize) * 1024;
+                                        chunk_buffer.blocks[idx] = BlockType::SpruceLog;
+                                    }
+                                }
+                                // 圓錐針葉層（下寬上尖）
+                                for ly in 2..=(tree_height + 2) {
+                                    let dist_from_top = (tree_height + 2) - ly;
+                                    let radius: i32 = if dist_from_top == 0 {
+                                        0
+                                    } else if dist_from_top == 1 {
+                                        1
+                                    } else if dist_from_top % 2 == 0 {
+                                        2
+                                    } else {
+                                        1
+                                    };
+                                    for lx in -radius..=radius {
+                                        for lz in -radius..=radius {
+                                            if radius == 2 && lx.abs() == 2 && lz.abs() == 2 {
+                                                continue;
+                                            }
+                                            if lx == 0 && lz == 0 && ly <= tree_height {
+                                                continue;
+                                            }
+                                            let local_x = (gx + lx) - chunk_pos.x * 32;
+                                            let local_y = (gy + ly) - chunk_pos.y * 32;
+                                            let local_z = (gz + lz) - chunk_pos.z * 32;
+                                            if local_x >= 0 && local_x < 32 && local_y >= 0 && local_y < 32 && local_z >= 0 && local_z < 32 {
+                                                let idx = (local_x as usize) + (local_y as usize) * 32 + (local_z as usize) * 1024;
+                                                if chunk_buffer.blocks[idx] == BlockType::Air {
+                                                    chunk_buffer.blocks[idx] = BlockType::SpruceLeaves;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if top_block == BlockType::Grass || (climate.biome == Biome::Swamp && top_block == BlockType::Mud) {
+                            // 🌳 溫帶橡樹 / 沼澤橡樹
                             let tree_height = 4 + (h % 3) as i32;
                             
                             // 1. 生成樹幹 (OakLog)
@@ -608,8 +757,55 @@ mod tests {
         
         // 模擬海平面交界處的露天地表方塊
         let block = gen.resolve_block_type(SEA_LEVEL, 1.0, base_h, 0, &[1.0, -1.0]);
-        assert!(block == BlockType::Sand || block == BlockType::Gravel, 
-            "Shoreline around sea level must form sand or gravel sediment, got {:?}", block);
+        assert!(
+            matches!(block, BlockType::Sand | BlockType::Gravel | BlockType::Clay),
+            "Shoreline around sea level must form sand, gravel, or clay sediment, got {:?}",
+            block
+        );
+    }
+
+    #[test]
+    fn test_biome_stratigraphy_desert_swamp_clay_and_snowy_peaks() {
+        let gen = TerrainGenerator { noise_provider: MockFlatNoise(0.0) };
+
+        // 1. 沙漠表層為 Sand，深層 3 格下為 Sandstone
+        let desert = ClimateSample {
+            base_temp_c: 32.0,
+            temp_c: 30.0,
+            rainfall: 0.15,
+            biome: Biome::Desert,
+        };
+        let desert_top = gen.resolve_block_type_with_climate(0, 290, 0, 1.0, 290.0, 0, &[1.0, -1.0], desert);
+        let desert_sub = gen.resolve_block_type_with_climate(0, 287, 0, 1.0, 290.0, 0, &[1.0, 1.0, 1.0, -1.0], desert);
+        assert_eq!(desert_top, BlockType::Sand);
+        assert_eq!(desert_sub, BlockType::Sandstone);
+
+        // 2. 沼澤水岸必定產出 Clay 或 Mud（掃描多個 4x4 斑塊確保兩者皆出現）
+        let swamp = ClimateSample {
+            base_temp_c: 22.0,
+            temp_c: 22.0,
+            rainfall: 0.85,
+            biome: Biome::Swamp,
+        };
+        let mut saw_clay = false;
+        let mut saw_mud = false;
+        for px in 0..20 {
+            let b = gen.resolve_block_type_with_climate(px * 4, SEA_LEVEL, 0, 1.0, SEA_LEVEL as f32, 0, &[1.0, -1.0], swamp);
+            if b == BlockType::Clay { saw_clay = true; }
+            if b == BlockType::Mud { saw_mud = true; }
+        }
+        assert!(saw_clay, "Swamp shoreline must deposit Clay beds");
+        assert!(saw_mud, "Swamp shoreline must deposit Mud beds");
+
+        // 3. 寒帶雪線以下覆蓋 Snow
+        let snowy = ClimateSample {
+            base_temp_c: -5.0,
+            temp_c: -8.0,
+            rainfall: 0.55,
+            biome: Biome::SnowyTaiga,
+        };
+        let snow_top = gen.resolve_block_type_with_climate(0, 310, 0, 1.0, 310.0, 0, &[1.0, -1.0], snowy);
+        assert_eq!(snow_top, BlockType::Snow);
     }
 
     #[test]

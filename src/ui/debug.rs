@@ -245,10 +245,13 @@ fn update_debug_text(
         String::new()
     };
 
+    let climate = world_manager.sample_climate_global(foot_pos);
+
     let text_content = format!(
         "Cavegame Dev 2026\n\
          {}\n\
          {}\
+         Biome: {} | Ambient: {:.1} C | Rain: {:.0}%\n\
          Pos: X: {:.2}, Y: {:.2}, Z: {:.2}\n\
          Chunk: CX: {}, CY: {}, CZ: {} [bx: {}, by: {}, bz: {}]\n\
          Client Light: Eye: {:.1} (sky: {}, block: {})\n\
@@ -258,6 +261,7 @@ fn update_debug_text(
          Loaded Chunks: [E: {} / D: {}]{}",
         *fps_cache,
         vitals_str,
+        climate.biome.display_name(), climate.temp_c, climate.rainfall * 100.0,
         x, y, z,
         chunk_pos.x, chunk_pos.y, chunk_pos.z, local_pos.x, local_pos.y, local_pos.z,
         eye_eff, eye_sky, eye_block,

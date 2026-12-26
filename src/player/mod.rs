@@ -837,8 +837,8 @@ fn player_interaction(
                         }
 
                         if can_harvest {
-                            // 注意：OakLog 的掉落物統一由 handle_tree_break 處理（整棵樹傾倒或單塊木頭收穫），避免在原地提前生成
-                            if old_block != BlockType::OakLog {
+                            // 注意：原木 (OakLog / SpruceLog) 的掉落物統一由 handle_tree_break_with_species 處理，避免在原地提前生成
+                            if !old_block.is_log() {
                                 if let Some(drop_item) = get_block_drop(old_block) {
                                     if gt.ready {
                                         let drop_pos = block_pos.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
@@ -889,14 +889,15 @@ fn player_interaction(
                         }
 
                         // 🚀 樹木重力與倒塌物理：若破壞原木，觸發 Timber 連鎖倒塌或重力滑落
-                        if old_block == BlockType::OakLog {
-                            crate::world::tree::handle_tree_break(
+                        if old_block.is_log() {
+                            crate::world::tree::handle_tree_break_with_species(
                                 &mut world,
                                 &mut commands,
                                 &mut particle_mgr,
                                 &mut inventory,
                                 &registry,
                                 block_pos,
+                                old_block,
                                 can_harvest,
                                 Some(player_transform.translation),
                                 if gt.ready { Some((&mut *meshes, gt.material.clone())) } else { None },
@@ -1132,7 +1133,7 @@ fn update_fog_color(
 
     let mining_data = if let Ok(player) = q_player.get_single() {
         if let Some(target) = player.mining_target {
-            if player.mining_progress > 0.0 && world_manager.get_block_global(target) == BlockType::OakLog {
+            if player.mining_progress > 0.0 && world_manager.get_block_global(target).is_log() {
                 Vec4::new(target.x as f32, target.y as f32, target.z as f32, player.mining_progress)
             } else {
                 Vec4::ZERO

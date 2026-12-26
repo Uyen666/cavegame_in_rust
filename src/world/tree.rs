@@ -24,11 +24,19 @@ pub struct FallingTree {
     pub current_light: (u8, u8),
 }
 
+/// Optional tree species metadata attached to a `FallingTree` so Oak and Spruce trees drop matching logs and debris.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct FallingTreeSpecies {
+    pub log_block: BlockType,
+    pub leaf_block: BlockType,
+}
+
 /// 工業級樹木連鎖倒塌與重力滑落系統 (Tree Felling & Gravity System)
 /// 當原木被破壞時觸發：
 /// 1. 若使用斧頭 (can_harvest == true)：觸發 Timber 連鎖倒塌，整棵樹幹全數收穫為原木，樹冠崩解並掉落樹枝；
 ///    若提供視效資源 (visual_assets)，將整棵樹打包為單一複合網格實體，並生成 FallingTree 進行物理傾倒動畫！
 /// 2. 若空手/非斧頭 (can_harvest == false)：觸發重力滑落，無原木掉落，上方樹幹在重力作用下整齊下落 1 格，杜絕浮空樹木！
+#[allow(dead_code)]
 pub fn handle_tree_break(
     world: &mut WorldManager,
     commands: &mut Commands,
@@ -38,9 +46,44 @@ pub fn handle_tree_break(
     broken_pos: IVec3,
     can_harvest: bool,
     player_pos: Option<Vec3>,
+    visual_assets: Option<(&mut Assets<Mesh>, Handle<crate::render::material::VoxelMaterial>)>,
+) {
+    handle_tree_break_with_species(
+        world,
+        commands,
+        particle_mgr,
+        inventory,
+        registry,
+        broken_pos,
+        BlockType::OakLog,
+        can_harvest,
+        player_pos,
+        visual_assets,
+    );
+}
+
+/// Species-aware tree felling and gravity fall handler supporting both Oak and Spruce trees.
+pub fn handle_tree_break_with_species(
+    world: &mut WorldManager,
+    commands: &mut Commands,
+    particle_mgr: &mut ParticleManager,
+    inventory: &mut Inventory,
+    registry: &ItemRegistry,
+    broken_pos: IVec3,
+    broken_log: BlockType,
+    can_harvest: bool,
+    player_pos: Option<Vec3>,
     mut visual_assets: Option<(&mut Assets<Mesh>, Handle<crate::render::material::VoxelMaterial>)>,
 ) {
-    // 1. 尋找與 broken_pos 連接向上/水平延伸的所有連通原木 (OakLog)
+    let log_block = if broken_log.is_log() { broken_log } else { BlockType::OakLog };
+    let leaf_block = if log_block == BlockType::SpruceLog {
+        BlockType::SpruceLeaves
+    } else {
+        BlockType::OakLeaves
+    };
+    let log_item = ItemType::from_block(log_block).unwrap_or(ItemType::OakLog);
+
+    // 1. 尋找與 broken_pos 連接向上/水平延伸的所有同樹種連通原木
     let mut logs_to_process = Vec::new();
     let mut visited_logs = HashSet::new();
     visited_logs.insert(broken_pos);
@@ -60,7 +103,7 @@ pub fn handle_tree_break(
                     }
                     if !visited_logs.contains(&neighbor_pos) {
                         let block = world.get_block_global(neighbor_pos);
-                        if block == BlockType::OakLog {
+                        if block == log_block {
                             visited_logs.insert(neighbor_pos);
                             logs_to_process.push(neighbor_pos);
                             queue.push(neighbor_pos);
@@ -83,7 +126,7 @@ pub fn handle_tree_break(
                         let leaf_pos = lpos + IVec3::new(dx, dy, dz);
                         if !visited_leaves.contains(&leaf_pos) {
                             visited_leaves.insert(leaf_pos);
-                            if world.get_block_global(leaf_pos) == BlockType::OakLeaves {
+                            if world.get_block_global(leaf_pos) == leaf_block {
                                 leaves_to_decay.push(leaf_pos);
                             }
                         }
@@ -106,20 +149,20 @@ pub fn handle_tree_break(
                     commands,
                     meshes,
                     material.clone(),
-                    ItemStack::new(ItemType::OakLog, 1, registry),
+                    ItemStack::new(log_item, 1, registry),
                     drop_pos,
                     drop_vel,
                     Some(&*world),
                 );
             } else {
-                inventory.add_item(ItemStack::new(ItemType::OakLog, 1, registry), registry);
+                inventory.add_item(ItemStack::new(log_item, 1, registry), registry);
             }
             return;
         }
 
         let tree_height = logs_to_process.iter().map(|p| p.y - broken_pos.y + 1).max().unwrap_or(1).max(1) as f32;
-        let log_color = get_block_debris_color(BlockType::OakLog);
-        let leaf_color = get_block_debris_color(BlockType::OakLeaves);
+        let log_color = get_block_debris_color(log_block);
+        let leaf_color = get_block_debris_color(leaf_block);
 
         // 3. 準備實體化倒木 (Falling Tree Entity) 之複合網格數據
         // 旋轉支點 pivot 設於底座接觸面：broken_pos 底面中心 (0.5, 0.0, 0.5)
@@ -134,14 +177,14 @@ pub fn handle_tree_break(
                 let rel = lpos - broken_pos;
                 let local_p = rel + IVec3::new(16, 0, 16);
                 if local_p.x >= 0 && local_p.x <= 32 && local_p.y >= 0 && local_p.y <= 32 && local_p.z >= 0 && local_p.z <= 32 {
-                    mesh_blocks.push((local_p, BlockType::OakLog));
+                    mesh_blocks.push((local_p, log_block));
                 }
             }
             for &leaf_pos in &leaves_to_decay {
                 let rel = leaf_pos - broken_pos;
                 let local_p = rel + IVec3::new(16, 0, 16);
                 if local_p.x >= 0 && local_p.x <= 32 && local_p.y >= 0 && local_p.y <= 32 && local_p.z >= 0 && local_p.z <= 32 {
-                    mesh_blocks.push((local_p, BlockType::OakLeaves));
+                    mesh_blocks.push((local_p, leaf_block));
                 }
             }
 
@@ -204,6 +247,10 @@ pub fn handle_tree_break(
                         leaf_offsets: leaf_offsets.clone(),
                         current_light: (tree_sl, tree_bl),
                     },
+                    FallingTreeSpecies {
+                        log_block,
+                        leaf_block,
+                    },
                 )).with_children(|parent| {
                     // 注意：FallingTree 的子網格因 compound_voxel_mesh 以 (16, 0, 16) 為中心構建，
                     // 底面中心為 (16.5, 0.0, 16.5)，故施加 (-16.5, 0.0, -16.5) 局部平移使旋轉軸心精確對齊父實體的 pivot 座標。
@@ -230,7 +277,7 @@ pub fn handle_tree_break(
                 inventory.damage_selected_tool(1);
             }
             if !tree_entity_spawned {
-                inventory.add_item(ItemStack::new(ItemType::OakLog, 1, registry), registry);
+                inventory.add_item(ItemStack::new(log_item, 1, registry), registry);
             }
         }
 
@@ -252,10 +299,10 @@ pub fn handle_tree_break(
             let target_pos = log_pos - IVec3::Y;
             if world.get_block_global(target_pos) == BlockType::Air || target_pos == broken_pos {
                 world.set_block_global(log_pos, BlockType::Air, commands);
-                world.set_block_global(target_pos, BlockType::OakLog, commands);
+                world.set_block_global(target_pos, log_block, commands);
             }
         }
-        let log_color = get_block_debris_color(BlockType::OakLog);
+        let log_color = get_block_debris_color(log_block);
         particle_mgr.spawn_debris(broken_pos.as_vec3() + 0.5, log_color, 6);
     }
 }
@@ -274,14 +321,14 @@ pub fn update_falling_trees(
     gt: Option<Res<GameTextures>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     registry: Option<Res<ItemRegistry>>,
-    mut q_trees: Query<(Entity, &mut Transform, &mut FallingTree, Option<&Children>)>,
+    mut q_trees: Query<(Entity, &mut Transform, &mut FallingTree, Option<&Children>, Option<&FallingTreeSpecies>)>,
     q_mesh_handles: Query<&Handle<Mesh>>,
     mut q_player: Query<(&Transform, Option<&mut PlayerVitals>, &mut Velocity), (With<Player>, Without<FallingTree>)>,
     mut shake: Option<ResMut<ScreenShake>>,
     mut particle_mgr: ResMut<ParticleManager>,
 ) {
     let dt = time.delta_seconds();
-    for (entity, mut transform, mut tree, maybe_children) in q_trees.iter_mut() {
+    for (entity, mut transform, mut tree, maybe_children, maybe_species) in q_trees.iter_mut() {
         tree.lifetime += dt;
         // 剛體力學角加速度：alpha = (3g / 2L) * sin(theta)
         // 樹高 L 越大，轉動慣量越大，角加速度越緩；矮樹倒伏俐落，參天巨木倒塌磅礡沉著
@@ -393,6 +440,11 @@ pub fn update_falling_trees(
                 }
             }
 
+            let (drop_log_block, drop_leaf_block) = maybe_species
+                .map(|s| (s.log_block, s.leaf_block))
+                .unwrap_or((BlockType::OakLog, BlockType::OakLeaves));
+            let drop_log_item = ItemType::from_block(drop_log_block).unwrap_or(ItemType::OakLog);
+
             // 2. 生成 3D 物理掉落物 (ItemDrop)
             let can_spawn_drops = gt.as_ref().map(|g| g.ready).unwrap_or(false)
                 && meshes.is_some()
@@ -415,7 +467,7 @@ pub fn update_falling_trees(
                         &mut commands,
                         meshes_res,
                         gt_res.material.clone(),
-                        ItemStack::new(ItemType::OakLog, 1, reg),
+                        ItemStack::new(drop_log_item, 1, reg),
                         drop_pos,
                         drop_vel,
                         world.as_deref(),
@@ -445,8 +497,8 @@ pub fn update_falling_trees(
             }
 
             // 3. 爆散碎裂木屑與落葉粒子
-            let log_color = get_block_debris_color(BlockType::OakLog);
-            let leaf_color = get_block_debris_color(BlockType::OakLeaves);
+            let log_color = get_block_debris_color(drop_log_block);
+            let leaf_color = get_block_debris_color(drop_leaf_block);
 
             for &offset in &tree.log_offsets {
                 let world_pos = tree.pivot + rot * offset;

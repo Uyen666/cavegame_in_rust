@@ -28,6 +28,15 @@ pub const TEXTURES: &[&str] = &[
     "wooden_axe",        // 18
     "stone_axe",         // 19
     "iron_axe",          // 20
+    "clay",              // 21
+    "snow",              // 22
+    "mud",               // 23
+    "sandstone",         // 24
+    "sandstone_top",     // 25
+    "sandstone_bottom",  // 26
+    "spruce_log",        // 27
+    "spruce_log_top",    // 28
+    "spruce_leaves",     // 29
 ];
 
 

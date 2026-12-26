@@ -6,6 +6,7 @@ use bevy::utils::{HashMap, HashSet};
 use futures_lite::future;
 use noise::{Fbm, Perlin};
 
+use crate::world::biome::{Biome, ClimateSample, SNOWLINE_TEMP_C};
 use crate::world::generator::{TerrainGenerator, SEA_LEVEL};
 use crate::world::{TerrainNoise, WorldManager, WorldType};
 
@@ -264,6 +265,13 @@ pub fn generate_lod_region_mesh(
             const TABLE_DIM: usize = LOD_CELLS + 2; // 34
             let mut height_table = [0i32; TABLE_DIM * TABLE_DIM];
             let mut foliage_table = [false; TABLE_DIM * TABLE_DIM];
+            let default_climate = ClimateSample {
+                base_temp_c: 14.0,
+                temp_c: 14.0,
+                rainfall: 0.5,
+                biome: Biome::TemperateForest,
+            };
+            let mut climate_table = [default_climate; TABLE_DIM * TABLE_DIM];
 
             for svz in 0..TABLE_DIM {
                 let cell_z = svz as i32 - 1;
@@ -273,16 +281,22 @@ pub fn generate_lod_region_mesh(
                     let sample_x = base_gx + cell_x * LOD_STEP + LOD_STEP / 2;
 
                     let y = generator.get_max_surface_y(sample_x, sample_z);
+                    let climate = generator.sample_climate(sample_x, y, sample_z);
 
-                    // 🌲 檢測樹木分佈微結構
+                    // 🌲 依 Whittaker 群系同步檢測遠景樹冠分佈微結構（與近景體素共用氣候規則）
                     let mut h = (sample_x as u32).wrapping_mul(374761393).wrapping_add((sample_z as u32).wrapping_mul(668265263));
                     h = (h ^ (h >> 13)).wrapping_mul(1274126177);
                     h ^= h >> 16;
-                    let has_tree = (h % 1000 < 30) && (y > SEA_LEVEL + 4) && (y <= 500);
+                    let min_tree_y = if climate.biome == Biome::Swamp { SEA_LEVEL + 1 } else { SEA_LEVEL + 3 };
+                    let max_tree_y = if climate.biome.uses_spruce_trees() { 490 } else { 500 };
+                    let has_tree = (h % 1000 < climate.biome.lod_tree_chance_per_mille())
+                        && (y > min_tree_y)
+                        && (y <= max_tree_y);
 
                     let idx = svz * TABLE_DIM + svx;
                     height_table[idx] = if has_tree { y + 5 } else { y };
                     foliage_table[idx] = has_tree;
+                    climate_table[idx] = climate;
                 }
             }
 
@@ -299,6 +313,7 @@ pub fn generate_lod_region_mesh(
                     let table_idx = (cz + 1) * TABLE_DIM + (cx + 1);
                     let curr_y = height_table[table_idx];
                     let is_tree = foliage_table[table_idx];
+                    let climate = climate_table[table_idx];
 
                     let y_west = height_table[table_idx - 1];
                     let y_east = height_table[table_idx + 1];
@@ -327,20 +342,62 @@ pub fn generate_lod_region_mesh(
                     let top_diffuse = 0.68 + 0.32 * n_dot_l;
 
                     let top_base_rgb = if curr_y < SEA_LEVEL {
-                        Vec3::new(0.34, 0.33, 0.30) // 🌊 深海海底沙礫
+                        if climate.biome == Biome::Swamp {
+                            Vec3::new(0.30, 0.31, 0.32) // 沼澤水下黏土／淤泥床
+                        } else {
+                            Vec3::new(0.34, 0.33, 0.30) // 🌊 深海海底沙礫
+                        }
                     } else if curr_y <= SEA_LEVEL + 3 {
-                        Vec3::new(0.76, 0.72, 0.50) // 🏖️ 金色濱海沙灘
-                    } else if curr_y > 580 {
-                        Vec3::new(0.90, 0.92, 0.96) // ❄️ 高山積雪
+                        match climate.biome {
+                            Biome::Swamp => Vec3::new(0.31, 0.29, 0.27), // 沼澤泥岸與黏土帶
+                            Biome::SnowyTaiga if climate.temp_c < SNOWLINE_TEMP_C => Vec3::new(0.88, 0.91, 0.95),
+                            _ => Vec3::new(0.76, 0.72, 0.50), // 🏖️ 金色濱海沙灘
+                        }
                     } else if curr_y > 520 {
-                        Vec3::new(0.48, 0.48, 0.50) // 🪨 風化花崗岩
+                        if climate.temp_c < SNOWLINE_TEMP_C && (curr_y > 560 || climate.temp_c < -3.0) {
+                            Vec3::new(0.90, 0.93, 0.97) // ❄️ 高山積雪
+                        } else {
+                            Vec3::new(0.48, 0.48, 0.50) // 🪨 風化花崗岩
+                        }
                     } else if is_tree {
-                        Vec3::new(0.18, 0.36, 0.14) // 🌲 森林樹冠頂部
+                        match climate.biome {
+                            Biome::SnowyTaiga => Vec3::new(0.14, 0.28, 0.20), // 🌲 寒帶雲杉針葉樹冠
+                            Biome::Swamp => Vec3::new(0.18, 0.30, 0.14),      // 沼澤深色樹冠
+                            _ => Vec3::new(0.18, 0.36, 0.14),                 // 🌳 溫帶橡木樹冠
+                        }
                     } else {
-                        // 溫帶常綠草坪：陡坡自適應過渡至風化岩石，消滅亮綠頂面與深黑側壁的 3:1 斑馬橫紋摩爾紋
-                        let lush_grass = Vec3::new(0.26, 0.48, 0.18);
+                        // 依 Whittaker 群系著色，並於陡坡自適應過渡至岩石斷面以消滅摩爾紋
                         let slope_rock = Vec3::new(0.44, 0.42, 0.38);
-                        lush_grass.lerp(slope_rock, slope_factor * 0.7)
+                        match climate.biome {
+                            Biome::Desert => {
+                                let sand_dune = Vec3::new(0.84, 0.78, 0.54);
+                                let sandstone = Vec3::new(0.72, 0.64, 0.44);
+                                sand_dune.lerp(sandstone, slope_factor * 0.6)
+                            }
+                            Biome::Plains => {
+                                let meadow = Vec3::new(0.34, 0.54, 0.21);
+                                meadow.lerp(slope_rock, slope_factor * 0.7)
+                            }
+                            Biome::TemperateForest => {
+                                let lush_grass = Vec3::new(0.26, 0.48, 0.18);
+                                lush_grass.lerp(slope_rock, slope_factor * 0.7)
+                            }
+                            Biome::Swamp => {
+                                let marsh = Vec3::new(0.24, 0.35, 0.18);
+                                let mud_slope = Vec3::new(0.30, 0.27, 0.24);
+                                marsh.lerp(mud_slope, slope_factor * 0.6)
+                            }
+                            Biome::SnowyTaiga => {
+                                if climate.temp_c < SNOWLINE_TEMP_C {
+                                    let snow = Vec3::new(0.88, 0.92, 0.96);
+                                    let alpine_slate = Vec3::new(0.52, 0.54, 0.58);
+                                    snow.lerp(alpine_slate, slope_factor * 0.65)
+                                } else {
+                                    let taiga_turf = Vec3::new(0.24, 0.38, 0.24);
+                                    taiga_turf.lerp(slope_rock, slope_factor * 0.7)
+                                }
+                            }
+                        }
                     };
 
                     let top_shaded = top_base_rgb * top_diffuse;
@@ -355,17 +412,40 @@ pub fn generate_lod_region_mesh(
 
                     // ── 2. 四向垂直側壁階梯 (Side Quads) ──
                     // 側壁環境天光底限提升至 0.70，避免背光面死黑造成高對比黑白摩爾紋；
-                    // 緩坡側壁融合草皮垂掛過渡色，陡壁呈現自然岩石斷面。
+                    // 緩坡側壁融合群系地表垂掛色，陡壁呈現自然岩石／砂岩斷面。
                     let side_base_rgb = if curr_y > 520 {
                         Vec3::new(0.42, 0.42, 0.44) // 岩壁
                     } else if curr_y < SEA_LEVEL {
                         Vec3::new(0.26, 0.26, 0.28) // 海底岩壁
                     } else if is_tree {
-                        Vec3::new(0.22, 0.32, 0.16) // 樹冠側壁
+                        match climate.biome {
+                            Biome::SnowyTaiga => Vec3::new(0.13, 0.24, 0.17), // 雲杉樹冠側壁
+                            Biome::Swamp => Vec3::new(0.18, 0.26, 0.14),      // 沼澤樹冠側壁
+                            _ => Vec3::new(0.22, 0.32, 0.16),                 // 橡樹樹冠側壁
+                        }
                     } else {
-                        let gentle_side = Vec3::new(0.30, 0.40, 0.20); // 緩坡草皮垂掛
-                        let steep_cliff = Vec3::new(0.42, 0.36, 0.28); // 陡壁泥岩
-                        gentle_side.lerp(steep_cliff, slope_factor)
+                        match climate.biome {
+                            Biome::Desert => {
+                                let sand_side = Vec3::new(0.78, 0.72, 0.48);
+                                let sandstone_cliff = Vec3::new(0.68, 0.60, 0.42);
+                                sand_side.lerp(sandstone_cliff, slope_factor)
+                            }
+                            Biome::Swamp => {
+                                let mud_side = Vec3::new(0.26, 0.28, 0.20);
+                                let dark_cliff = Vec3::new(0.32, 0.29, 0.25);
+                                mud_side.lerp(dark_cliff, slope_factor)
+                            }
+                            Biome::SnowyTaiga if climate.temp_c < SNOWLINE_TEMP_C => {
+                                let snow_side = Vec3::new(0.78, 0.82, 0.88);
+                                let cold_rock = Vec3::new(0.46, 0.48, 0.52);
+                                snow_side.lerp(cold_rock, slope_factor)
+                            }
+                            _ => {
+                                let gentle_side = Vec3::new(0.30, 0.40, 0.20); // 緩坡草皮垂掛
+                                let steep_cliff = Vec3::new(0.42, 0.36, 0.28); // 陡壁泥岩
+                                gentle_side.lerp(steep_cliff, slope_factor)
+                            }
+                        }
                     };
 
                     // 西側 (-X)

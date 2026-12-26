@@ -37,7 +37,15 @@ pub fn calculate_inventory_encumbrance(inventory: &Inventory) -> f32 {
     let mut heavy_count = 0u32;
     for slot in inventory.slots.iter().flatten() {
         match slot.item_type {
-            ItemType::Stone | ItemType::IronOre | ItemType::IronIngot | ItemType::Gravel | ItemType::CoalOre | ItemType::OakLog => {
+            ItemType::Stone
+            | ItemType::Sandstone
+            | ItemType::IronOre
+            | ItemType::IronIngot
+            | ItemType::Gravel
+            | ItemType::Clay
+            | ItemType::CoalOre
+            | ItemType::OakLog
+            | ItemType::SpruceLog => {
                 heavy_count += slot.count as u32;
             }
             _ => {}
@@ -45,6 +53,45 @@ pub fn calculate_inventory_encumbrance(inventory: &Inventory) -> f32 {
     }
     // 預設攜帶超過 384 個重物 (6 組 64) 即達 100% 滿負重
     (heavy_count as f32 / 384.0).min(1.5)
+}
+
+/// Computes per-second `(temp_delta_per_sec, thirst_drain_per_sec)` from local climate and state.
+///
+/// Cold climates (`temp_c < 0.0`) chill the player unless warmed by a nearby heat source
+/// (`near_heat`), while hot climates (`temp_c > 26.0`, e.g., deserts) accelerate dehydration.
+#[inline]
+pub fn compute_ambient_vitals_rates(
+    temp_c: f32,
+    wetness: f32,
+    sky_factor: f32,
+    near_heat: bool,
+    is_sprinting: bool,
+) -> (f32, f32) {
+    let temp_delta = if near_heat {
+        0.5
+    } else if wetness > 0.25 || temp_c < 0.0 {
+        let wet_chill = if wetness > 0.25 {
+            0.08 + wetness * 0.16 + (1.0 - sky_factor) * 0.08
+        } else {
+            0.0
+        };
+        let cold_chill = if temp_c < 0.0 {
+            ((-temp_c) * 0.012).min(0.18) + (1.0 - sky_factor) * 0.05
+        } else {
+            0.0
+        };
+        -(wet_chill + cold_chill)
+    } else {
+        0.05
+    };
+
+    let base_thirst = if is_sprinting { 0.18 } else { 0.05 };
+    let heat_mult = if temp_c > 26.0 {
+        1.0 + ((temp_c - 26.0) * 0.06).clamp(0.0, 0.8)
+    } else {
+        1.0
+    };
+    (temp_delta, base_thirst * heat_mult)
 }
 
 /// 玩家生理狀態核心心跳結算系統
@@ -75,7 +122,7 @@ pub fn update_player_vitals_system(
             vitals.stamina = (vitals.stamina + recovery_rate * dt).min(vitals.max_stamina);
         }
 
-        // ── 2. 潮濕度與火把烘烤 ──
+        // ── 2. 潮濕度、氣候環境採樣與火把烘烤 ──
         if fluid.in_fluid {
             vitals.wetness = (vitals.wetness + 0.6 * dt).min(1.0);
         }
@@ -86,30 +133,30 @@ pub fn update_player_vitals_system(
             transform.translation.z.floor() as i32,
         );
         let block_light = world.get_block_light_global(player_eye);
+        let climate = world.sample_climate_global(player_eye);
+        let near_heat = block_light >= 9;
 
-        // 靠近溫暖火把 (方塊光 >= 9): 急速烘乾蒸發
-        if block_light >= 9 {
+        // 靠近溫暖火把 (方塊光 >= 9): 急速烘乾蒸發；乾燥炎熱沙漠加速風乾
+        if near_heat {
             vitals.wetness = (vitals.wetness - 0.25 * dt).max(0.0);
-            if vitals.body_temperature < 37.0 {
-                vitals.body_temperature = (vitals.body_temperature + 0.5 * dt).min(37.0);
-            }
         } else if !fluid.in_fluid {
-            // 空氣中自然風乾
-            vitals.wetness = (vitals.wetness - 0.02 * dt).max(0.0);
+            let dry_rate = if climate.temp_c > 26.0 { 0.04 } else { 0.02 };
+            vitals.wetness = (vitals.wetness - dry_rate * dt).max(0.0);
         }
 
-        // ── 3. 體溫結算 (失溫 vs 回暖) ──
-        if vitals.wetness > 0.25 {
-            // 潮濕時熱量迅速流失，夜晚失溫加劇
-            let chill_factor = 0.08 + vitals.wetness * 0.16 + (1.0 - cycle.sky_factor) * 0.08;
-            vitals.body_temperature = (vitals.body_temperature - chill_factor * dt).max(30.0);
-        } else if block_light < 9 && vitals.body_temperature < 37.0 {
-            // 乾燥且未烘烤時緩慢體溫自動調節
-            vitals.body_temperature = (vitals.body_temperature + 0.05 * dt).min(37.0);
+        // ── 3 & 4. 體溫與口渴度結算（連動生態系環境溫差） ──
+        let (temp_delta, thirst_rate) = compute_ambient_vitals_rates(
+            climate.temp_c,
+            vitals.wetness,
+            cycle.sky_factor,
+            near_heat,
+            is_sprinting,
+        );
+        if temp_delta < 0.0 {
+            vitals.body_temperature = (vitals.body_temperature + temp_delta * dt).max(30.0);
+        } else if vitals.body_temperature < 37.0 {
+            vitals.body_temperature = (vitals.body_temperature + temp_delta * dt).min(37.0);
         }
-
-        // ── 4. 口渴度消耗 ──
-        let thirst_rate = if is_sprinting { 0.18 } else { 0.05 };
         vitals.thirst = (vitals.thirst - thirst_rate * dt).max(0.0);
 
         // ── 5. 健康傷害與極限懲罰 ──
@@ -157,5 +204,17 @@ mod tests {
         }
         let enc = calculate_inventory_encumbrance(&inv);
         assert!((enc - 1.0).abs() < 0.01, "384 個石頭應對應 100% 滿負重");
+    }
+
+    #[test]
+    fn test_climate_vitals_cold_chill_and_desert_thirst() {
+        let (cold_temp_delta, mild_thirst) = compute_ambient_vitals_rates(-8.0, 0.0, 1.0, false, false);
+        assert!(cold_temp_delta < 0.0, "Freezing ambient biome must chill player");
+
+        let (heated_temp_delta, _) = compute_ambient_vitals_rates(-8.0, 0.0, 0.1, true, false);
+        assert!(heated_temp_delta > 0.0, "Nearby torch heat must warm player even in freezing biome");
+
+        let (_, desert_thirst) = compute_ambient_vitals_rates(34.0, 0.0, 1.0, false, false);
+        assert!(desert_thirst > mild_thirst, "Hot desert must accelerate thirst drain");
     }
 }

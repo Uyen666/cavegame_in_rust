@@ -86,7 +86,7 @@ pub struct BlockDefinition {
 }
 
 /// 全域 Static 數據驅動 Block 定義表 (0 鎖定開銷直尋)
-pub static BLOCK_DEFINITIONS: [BlockDefinition; 16] = [
+pub static BLOCK_DEFINITIONS: [BlockDefinition; 22] = [
     // 0: Air
     BlockDefinition {
         id: BlockType::Air,
@@ -343,6 +343,102 @@ pub static BLOCK_DEFINITIONS: [BlockDefinition; 16] = [
         is_torch: true,
         texture_mapping: BlockTextureMapping::Single(13),
     },
+    // 16: Clay
+    BlockDefinition {
+        id: BlockType::Clay,
+        name: "Clay",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 0,
+        hardness: 0.6,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::Shovel,
+        drop_table: DropTable::SelfDrop,
+        sound_category: SoundCategory::Gravel,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::Single(21),
+    },
+    // 17: Snow
+    BlockDefinition {
+        id: BlockType::Snow,
+        name: "Snow",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 0,
+        hardness: 0.3,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::Shovel,
+        drop_table: DropTable::SelfDrop,
+        sound_category: SoundCategory::Sand,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::Single(22),
+    },
+    // 18: Mud
+    BlockDefinition {
+        id: BlockType::Mud,
+        name: "Mud",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 0,
+        hardness: 0.5,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::Shovel,
+        drop_table: DropTable::SelfDrop,
+        sound_category: SoundCategory::Dirt,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::Single(23),
+    },
+    // 19: Sandstone
+    BlockDefinition {
+        id: BlockType::Sandstone,
+        name: "Sandstone",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 0,
+        hardness: 1.2,
+        required_tier: ToolTier::Wood,
+        preferred_tool: ToolType::Pickaxe,
+        drop_table: DropTable::SelfDrop,
+        sound_category: SoundCategory::Stone,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::TopBottomSide { top: 25, bottom: 26, side: 24 },
+    },
+    // 20: SpruceLog
+    BlockDefinition {
+        id: BlockType::SpruceLog,
+        name: "Spruce Log",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 0,
+        hardness: 2.0,
+        required_tier: ToolTier::Wood,
+        preferred_tool: ToolType::Axe,
+        drop_table: DropTable::SelfDrop,
+        sound_category: SoundCategory::Wood,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::TopBottomSide { top: 28, bottom: 28, side: 27 },
+    },
+    // 21: SpruceLeaves
+    BlockDefinition {
+        id: BlockType::SpruceLeaves,
+        name: "Spruce Leaves",
+        is_solid: true,
+        is_opaque: false,
+        emitted_light: 0,
+        hardness: 0.2,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::None,
+        drop_table: DropTable::ItemDrop { item_id: 102, count: 1 },
+        sound_category: SoundCategory::Grass,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::Single(29),
+    },
 ];
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -378,6 +474,12 @@ mod tests {
             BlockType::TorchWallS,
             BlockType::TorchWallE,
             BlockType::TorchWallW,
+            BlockType::Clay,
+            BlockType::Snow,
+            BlockType::Mud,
+            BlockType::Sandstone,
+            BlockType::SpruceLog,
+            BlockType::SpruceLeaves,
         ];
 
         for block in blocks {

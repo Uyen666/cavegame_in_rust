@@ -123,6 +123,12 @@ pub const PREVIEW_BLOCKS: &[BlockType] = &[
     BlockType::IronOre,
     BlockType::Glass,
     BlockType::Torch,
+    BlockType::Clay,
+    BlockType::Snow,
+    BlockType::Mud,
+    BlockType::Sandstone,
+    BlockType::SpruceLog,
+    BlockType::SpruceLeaves,
 ];
 
 #[derive(Resource, Default)]

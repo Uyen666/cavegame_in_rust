@@ -1,4 +1,5 @@
 pub mod voxel;
+pub mod biome;
 pub mod chunk;
 pub mod storage;
 pub mod gen;
@@ -111,6 +112,7 @@ pub struct WorldManager {
     pub vacuum_chunks: HashSet<IVec3>, // 已確認為純空氣的區塊，不需重複加載
     pub world_type: WorldType,
     pub seed: u32,
+    pub climate_noise: std::sync::Arc<TerrainNoise>,
     pub heightmap_cache: HashMap<IVec2, std::sync::Arc<[i32; 1024]>>,
     pub dirty_chunks_for_meshing: std::collections::HashSet<IVec3>,
     pub fluid_queue: std::collections::VecDeque<IVec3>,
@@ -118,12 +120,14 @@ pub struct WorldManager {
 
 impl Default for WorldManager {
     fn default() -> Self {
+        let seed = 12345;
         Self {
             chunks: HashMap::default(),
             loading_chunks: HashSet::default(),
             vacuum_chunks: HashSet::default(),
             world_type: WorldType::PerlinHills,
-            seed: 12345,
+            seed,
+            climate_noise: std::sync::Arc::new(TerrainNoise(Fbm::<Perlin>::new(seed))),
             heightmap_cache: HashMap::default(),
             dirty_chunks_for_meshing: std::collections::HashSet::new(),
             fluid_queue: std::collections::VecDeque::new(),
@@ -146,6 +150,12 @@ impl WorldManager {
 
     pub fn get_chunk_ref(&self, pos: IVec3) -> Option<&ChunkEntry> {
         self.chunks.get(&pos)
+    }
+
+    /// Samples deterministic climate (ambient temperature, rainfall, biome) at a world position.
+    #[inline]
+    pub fn sample_climate_global(&self, pos: IVec3) -> biome::ClimateSample {
+        biome::sample_climate(self.climate_noise.as_ref(), pos.x, pos.y, pos.z)
     }
 
     /// 直接從 ChunkEntry.palette 查詢，無需 ECS Query

@@ -259,6 +259,10 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
             // Grass top and Oak leaves
             let foliage_tint = vec3<f32>(0.45, 0.75, 0.35); // Natural lush green
             final_rgb = final_rgb * foliage_tint;
+        } else if in.texture_index == 29u {
+            // Spruce leaves deeper boreal conifer green
+            let spruce_tint = vec3<f32>(0.28, 0.48, 0.32);
+            final_rgb = final_rgb * spruce_tint;
         } else if in.texture_index == 12u {
             // Glass slight blue/cyan tint for better visibility
             let glass_tint = vec3<f32>(0.8, 0.9, 1.0);

@@ -28,7 +28,7 @@ pub fn is_cavein_prone(block: BlockType) -> bool {
 /// 判斷該方塊是否可作為礦坑支護樑 (Support Beam)
 #[inline(always)]
 pub fn is_support_beam(block: BlockType) -> bool {
-    block == BlockType::OakLog
+    block.is_log()
 }
 
 /// 檢驗頂板體素是否處於安全支護狀態 (拱架支護或岩壁支撐)

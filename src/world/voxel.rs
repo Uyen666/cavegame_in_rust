@@ -22,6 +22,12 @@ pub enum BlockType {
     TorchWallS = 13,
     TorchWallE = 14,
     TorchWallW = 15,
+    Clay = 16,
+    Snow = 17,
+    Mud = 18,
+    Sandstone = 19,
+    SpruceLog = 20,
+    SpruceLeaves = 21,
 }
 
 impl BlockType {
@@ -58,6 +64,18 @@ impl BlockType {
     #[inline(always)]
     pub fn is_torch(self) -> bool {
         self.definition().is_torch
+    }
+
+    /// Returns `true` if this block is a tree trunk log (`OakLog` or `SpruceLog`).
+    #[inline(always)]
+    pub fn is_log(self) -> bool {
+        matches!(self, BlockType::OakLog | BlockType::SpruceLog)
+    }
+
+    /// Returns `true` if this block is tree foliage (`OakLeaves` or `SpruceLeaves`).
+    #[inline(always)]
+    pub fn is_leaves(self) -> bool {
+        matches!(self, BlockType::OakLeaves | BlockType::SpruceLeaves)
     }
 
     #[inline(always)]
