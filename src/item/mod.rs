@@ -26,6 +26,8 @@ pub enum ItemType {
     SpruceLog = 16,
     SpruceLeaves = 17,
     Ice = 18,
+    PitKiln = 19,
+    PitKilnLit = 20,
 
     // Materials / Drops
     Coal = 100,
@@ -36,6 +38,11 @@ pub enum ItemType {
     FlintPickaxeHead = 105,
     FlintShovelHead = 106,
     FlintKnifeBlade = 107,
+    UnfiredJug = 108,
+    UnfiredBowl = 109,
+    CeramicJugEmpty = 110,
+    CeramicJugWater = 111,
+    CeramicBowl = 112,
 
     // Tools
     WoodenPickaxe = 200,
@@ -75,6 +82,8 @@ impl ItemType {
             BlockType::SpruceLog => Some(ItemType::SpruceLog),
             BlockType::SpruceLeaves => Some(ItemType::SpruceLeaves),
             BlockType::Ice => Some(ItemType::Ice),
+            BlockType::PitKiln => Some(ItemType::PitKiln),
+            BlockType::PitKilnLit => Some(ItemType::PitKilnLit),
         }
     }
 
@@ -98,6 +107,8 @@ impl ItemType {
             ItemType::SpruceLog => Some(BlockType::SpruceLog),
             ItemType::SpruceLeaves => Some(BlockType::SpruceLeaves),
             ItemType::Ice => Some(BlockType::Ice),
+            ItemType::PitKiln => Some(BlockType::PitKiln),
+            ItemType::PitKilnLit => Some(BlockType::PitKilnLit),
             _ => None,
         }
     }
@@ -193,6 +204,8 @@ impl ItemRegistry {
             ItemType::SpruceLog => ("Spruce Log", ItemKind::Block(BlockType::SpruceLog), 64, ItemPhysicsProperties { buoyancy: 18.0, ..default() }),
             ItemType::SpruceLeaves => ("Spruce Leaves", ItemKind::Block(BlockType::SpruceLeaves), 64, ItemPhysicsProperties { buoyancy: 18.0, ..default() }),
             ItemType::Ice => ("Ice", ItemKind::Block(BlockType::Ice), 64, ItemPhysicsProperties { buoyancy: 10.0, ..default() }),
+            ItemType::PitKiln => ("Pit Kiln", ItemKind::Block(BlockType::PitKiln), 16, ItemPhysicsProperties::default()),
+            ItemType::PitKilnLit => ("Lit Pit Kiln", ItemKind::Block(BlockType::PitKilnLit), 16, ItemPhysicsProperties { is_emissive: true, ..default() }),
 
             ItemType::Coal => ("Coal", ItemKind::Material, 64, ItemPhysicsProperties { scale: Vec3::new(0.24, 0.08, 0.24), half_height: 0.04, flat_resting: true, ..default() }),
             ItemType::IronIngot => ("Iron Ingot", ItemKind::Material, 64, ItemPhysicsProperties { scale: Vec3::new(0.28, 0.08, 0.20), half_height: 0.04, flat_resting: true, ..default() }),
@@ -202,6 +215,11 @@ impl ItemRegistry {
             ItemType::FlintPickaxeHead => ("Flint Pickaxe Head", ItemKind::Material, 16, ItemPhysicsProperties { scale: Vec3::new(0.30, 0.08, 0.30), half_height: 0.04, flat_resting: true, buoyancy: -4.0, is_emissive: false }),
             ItemType::FlintShovelHead => ("Flint Shovel Head", ItemKind::Material, 16, ItemPhysicsProperties { scale: Vec3::new(0.30, 0.08, 0.30), half_height: 0.04, flat_resting: true, buoyancy: -4.0, is_emissive: false }),
             ItemType::FlintKnifeBlade => ("Flint Knife Blade", ItemKind::Material, 16, ItemPhysicsProperties { scale: Vec3::new(0.24, 0.08, 0.24), half_height: 0.04, flat_resting: true, buoyancy: -4.0, is_emissive: false }),
+            ItemType::UnfiredJug => ("Unfired Clay Jug", ItemKind::Material, 4, ItemPhysicsProperties { scale: Vec3::new(0.32, 0.14, 0.32), half_height: 0.07, flat_resting: true, buoyancy: -4.0, is_emissive: false }),
+            ItemType::UnfiredBowl => ("Unfired Clay Bowl", ItemKind::Material, 8, ItemPhysicsProperties { scale: Vec3::new(0.30, 0.10, 0.30), half_height: 0.05, flat_resting: true, buoyancy: -4.0, is_emissive: false }),
+            ItemType::CeramicJugEmpty => ("Ceramic Jug (Empty)", ItemKind::Material, 1, ItemPhysicsProperties { scale: Vec3::new(0.32, 0.14, 0.32), half_height: 0.07, flat_resting: true, buoyancy: -3.0, is_emissive: false }),
+            ItemType::CeramicJugWater => ("Ceramic Jug (Water)", ItemKind::Material, 1, ItemPhysicsProperties { scale: Vec3::new(0.32, 0.14, 0.32), half_height: 0.07, flat_resting: true, buoyancy: -5.0, is_emissive: false }),
+            ItemType::CeramicBowl => ("Ceramic Bowl", ItemKind::Material, 16, ItemPhysicsProperties { scale: Vec3::new(0.30, 0.10, 0.30), half_height: 0.05, flat_resting: true, buoyancy: -2.0, is_emissive: false }),
 
             ItemType::WoodenPickaxe => ("Wooden Pickaxe", ItemKind::Tool { tool_type: ToolType::Pickaxe, tier: ToolTier::Wood, efficiency: 2.0, max_durability: 59 }, 1, ItemPhysicsProperties { scale: Vec3::new(0.36, 0.08, 0.36), half_height: 0.04, flat_resting: true, buoyancy: 18.0, ..default() }),
             ItemType::StonePickaxe => ("Stone Pickaxe", ItemKind::Tool { tool_type: ToolType::Pickaxe, tier: ToolTier::Stone, efficiency: 4.0, max_durability: 131 }, 1, ItemPhysicsProperties { scale: Vec3::new(0.36, 0.08, 0.36), half_height: 0.04, flat_resting: true, ..default() }),
@@ -229,9 +247,14 @@ pub struct ItemStack {
     pub durability: Option<u16>,
 }
 
+/// Maximum number of drink sips stored in a filled `CeramicJugWater`.
+pub const CERAMIC_JUG_MAX_SIPS: u16 = 4;
+
 impl ItemStack {
     pub fn new(item_type: ItemType, count: u16, registry: &ItemRegistry) -> Self {
-        let durability = if let Some(def) = registry.get(item_type) {
+        let durability = if item_type == ItemType::CeramicJugWater {
+            Some(CERAMIC_JUG_MAX_SIPS)
+        } else if let Some(def) = registry.get(item_type) {
             if let ItemKind::Tool { max_durability, .. } = def.kind {
                 Some(max_durability)
             } else {
@@ -260,6 +283,9 @@ impl ItemStack {
     }
 
     pub fn max_durability(&self, registry: &ItemRegistry) -> Option<u16> {
+        if self.item_type == ItemType::CeramicJugWater {
+            return Some(CERAMIC_JUG_MAX_SIPS);
+        }
         if let Some(def) = registry.get(self.item_type) {
             if let ItemKind::Tool { max_durability, .. } = def.kind {
                 return Some(max_durability);

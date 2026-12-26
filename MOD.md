@@ -19,8 +19,9 @@
 | **雙軸氣候與生態** | **TerraFirmaCraft (TFC)**<br>**Whittaker Biome Model** | 溫度場 (Temp) + 降水場 (Rainfall)、海拔直減率 (Lapse Rate)、多樣化植被生態群系 | ✅ **【已實裝・Layer 1】共用 `biome.rs` 雙軸氣候場、海拔直減率、5 大生態系（沙漠／草原／橡木林／沼澤／寒帶雲杉雪峰）、近遠景 LOD 同步與生理環境溫差連動** |
 | **天文日曆與四季** | **Serene Seasons** | 天文日曆 (Calendar)、四季平滑更替、夏熱冬寒、冬季雪線下移、水面結冰與春季融雪 | ✅ **【已實裝・Layer 2】`calendar.rs` 48 天天文日曆、四季 C∞ 溫差、近遠景季節葉色／冬霜同步與 `Ice` 水冰相變** |
 | **動態天氣與大氣** | **Weather, Storms & Tornadoes**<br>**Cold Sweat** | 晴/陰/雨/雪/雷暴狀態機、降雨粒子、露天接雨水解渴、雨雪淋濕失溫 (Wetness) | ✅ **【已實裝・Layer 3】`weather.rs` 五態天氣機、視錐零分配雨雪粒子池、天空雲霧／閃電連動、淋雨失溫與仰望接雨水** |
-| **微氣候與體溫** | **Cold Sweat**<br>**Tough As Nails** | 熱擴散對流、日照遮蔭溫差、室內洞穴保溫、體溫失溫/中暑視效 | 🟡 **【已實裝核心狀態機】玩家五大生理體徵 (體溫/口渴/耐力/濕度/負重)** |
-| **聲學環境** | **Sound Physics Remastered**<br>**Dynamic Surroundings** | 空間射線殘響 (Raytraced Reverb)、遮擋過濾、風林音效 | ⏳ **【後續規劃】體素空間音效與動態環境聲學** |
+| **微氣候與體溫** | **Cold Sweat**<br>**Tough As Nails** | 熱擴散對流、日照遮蔭溫差、室內洞穴保溫、體溫失溫/中暑視效 | ✅ **【已實裝・Layer 4】庇護所封閉偵測 (`Exposed/Roofed/Enclosed`)、半徑 8 格熱源 BFS（阻牆遮蔽）、失溫冰霜／中暑熱浪螢幕邊緣提示** |
+| **陶器時代與工藝** | **TerraFirmaCraft (Pottery)** | 5x5 黏土捏製、地穴土窯慢燒 (Pit Kiln)、陶罐盛水隨身攜帶 | ✅ **【已實裝・Layer 4】5x5 黏土捏胚介面 (`ClayForming`)、地穴土窯點燃慢燒 (`PitKiln` / `PitKilnLit`)、4 口陶罐裝水／雨天接水閉環** |
+| **聲學環境** | **Sound Physics Remastered**<br>**Dynamic Surroundings** | 空間射線殘響 (Raytraced Reverb)、遮擋過濾、風林音效 | 🟡 **【已實裝基礎程序化音效】全材質 `SoundCategory` 挖掘／放置／腳步聲、濺水、飲水、生火、黏土捏塑、雷鳴與 UI 音效；待補空間射線殘響** |
 | **空氣動力載具** | **Valkyrien Skies 2 (VS2)**<br>**Clockwork / Eureka** | 體素拼裝剛體化 (Sub-grid)、風阻浮力矩陣、空氣動力學 | ⏳ **【後續規劃】多體素載具剛體化與滑翔動力學** |
 | **動能機械** | **Create Mod** | 轉速 (RPM) 與應力 (Stress)、齒輪傳動軸、水車風車 | ⏳ **【後續規劃】旋轉動能與機械傳動系統** |
 
@@ -178,7 +179,7 @@
 ---
 
 ### 10. 🌡️ 微氣候空間熱擴散與庇護所絕熱 (Microclimate & Thermal BFS)
-* **當前狀態**：🟡 **五大生理狀態機已就緒，待接入外部大氣環境與空間熱對流**。
+* **當前狀態**：✅ **【已實裝・Layer 4】（`src/world/microclimate.rs`、庇護所絕熱、火把／土窯 8 格熱擴散 BFS、失溫冰霜與中暑熱浪螢幕邊緣視效）**
 * **主要參考模組**：**Cold Sweat**、**Tough As Nails**。
 * **後續實裝藍圖**：
   1. **庇護所封閉檢測 (Roof & Wall Occlusion)**：

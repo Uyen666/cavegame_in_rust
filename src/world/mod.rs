@@ -2,6 +2,8 @@ pub mod voxel;
 pub mod biome;
 pub mod calendar;
 pub mod weather;
+pub mod pottery;
+pub mod microclimate;
 pub mod chunk;
 pub mod storage;
 pub mod gen;
@@ -25,6 +27,7 @@ pub use registry::BlockRegistry;
 pub use torch::TorchBurnManager;
 pub use calendar::GameCalendar;
 pub use weather::{WeatherState, WeatherType};
+pub use pottery::PitKilnManager;
 use crate::utils::math::CHUNK_SIZE;
 use noise::{NoiseFn, Perlin, Fbm};
 
@@ -65,6 +68,7 @@ impl Plugin for WorldPlugin {
             .init_resource::<DayNightCycle>()
             .init_resource::<GameCalendar>()
             .init_resource::<WeatherState>()
+            .init_resource::<PitKilnManager>()
             .init_resource::<calendar::IcePhaseTimer>()
             .init_resource::<TorchBurnManager>()
             .insert_resource(systems::FluidTickTimer(Timer::from_seconds(0.1, TimerMode::Repeating)))
@@ -78,6 +82,7 @@ impl Plugin for WorldPlugin {
                     systems::update_day_night_cycle,
                     calendar::seasonal_ice_phase_system,
                     weather::update_weather_system,
+                    pottery::pit_kiln_tick_system,
                     torch::torch_burn_tick_system,
                     tree::update_falling_trees,
                     collapse::update_precursor_collapses,

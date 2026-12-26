@@ -29,6 +29,7 @@ impl Plugin for PlayerPlugin {
         app.init_resource::<CursorJustLocked>()
            .init_resource::<ScreenShake>()
            .add_systems(Startup, setup_player)
+           .add_systems(OnEnter(crate::GameState::InGame), on_enter_ingame_refresh)
            .add_systems(
                Update,
                (
@@ -36,6 +37,7 @@ impl Plugin for PlayerPlugin {
                    vitals::update_player_vitals_system,
                    player_interaction,
                    player_input_capture,
+                   player_footstep_sfx_system,
                    update_fog_color,
                    draw_target_block_highlight,
                )
@@ -45,6 +47,75 @@ impl Plugin for PlayerPlugin {
     }
 }
 
+/// Refreshes HUD state and cleanly locks cursor with misclick protection upon entering `InGame`.
+fn on_enter_ingame_refresh(
+    mut q_win: Query<&mut Window, With<PrimaryWindow>>,
+    mut cursor_just_locked: ResMut<CursorJustLocked>,
+    mut q_player: Query<(&mut Inventory, Option<&mut PlayerVitals>), With<Player>>,
+) {
+    if let Ok(mut win) = q_win.get_single_mut() {
+        if win.focused && win.width() > 0.0 && win.height() > 0.0 {
+            let center = Vec2::new(win.width() * 0.5, win.height() * 0.5);
+            win.set_cursor_position(Some(center));
+            win.cursor.grab_mode = CursorGrabMode::Locked;
+            win.cursor.visible = false;
+            cursor_just_locked.0 = true;
+        }
+    }
+    for (mut inv, maybe_vitals) in q_player.iter_mut() {
+        inv.set_changed();
+        if let Some(mut v) = maybe_vitals {
+            v.set_changed();
+        }
+    }
+}
+
+/// Plays material-aware footstep SFX while moving on ground and splash SFX when entering water.
+fn player_footstep_sfx_system(
+    time: Res<Time>,
+    world: Res<WorldManager>,
+    q_player: Query<(&Transform, &Player, &crate::phys::components::GroundSensor, &crate::phys::components::FluidSensor)>,
+    mut last_pos: Local<Option<Vec3>>,
+    mut dist_accum: Local<f32>,
+    mut was_in_water: Local<bool>,
+    mut sfx: EventWriter<crate::audio::PlaySfxEvent>,
+) {
+    let Ok((tf, player, ground, fluid)) = q_player.get_single() else { return; };
+    if player.is_spectator || !player.has_spawned {
+        *last_pos = Some(tf.translation);
+        return;
+    }
+
+    if fluid.in_fluid && !*was_in_water {
+        sfx.send(crate::audio::PlaySfxEvent::with_params(crate::audio::SfxKind::WaterSplash, 0.75, 1.0));
+    }
+    *was_in_water = fluid.in_fluid;
+
+    if let Some(prev) = *last_pos {
+        let horiz = Vec2::new(tf.translation.x - prev.x, tf.translation.z - prev.z).length();
+        if ground.on_ground && horiz > 0.001 && horiz < 3.0 {
+            *dist_accum += horiz;
+            let step_interval = if player.is_crouching { 2.2 } else { 1.75 };
+            if *dist_accum >= step_interval {
+                *dist_accum = 0.0;
+                let beneath = IVec3::new(
+                    tf.translation.x.floor() as i32,
+                    (tf.translation.y - 0.15).floor() as i32,
+                    tf.translation.z.floor() as i32,
+                );
+                let cat = world.get_block_global(beneath).sound_category();
+                let jitter = 0.92 + ((time.elapsed_seconds() * 13.7).sin() * 0.5 + 0.5) * 0.18;
+                sfx.send(crate::audio::PlaySfxEvent::with_params(
+                    crate::audio::SfxKind::Block(cat),
+                    if player.is_crouching { 0.22 } else { 0.36 },
+                    jitter,
+                ));
+            }
+        }
+    }
+    *last_pos = Some(tf.translation);
+}
+
 fn player_input_capture(
     keys: Res<ButtonInput<KeyCode>>,
     mut scroll_evr: EventReader<bevy::input::mouse::MouseWheel>,
@@ -52,6 +123,7 @@ fn player_input_capture(
     q_windows: Query<&Window, With<PrimaryWindow>>,
     inv_state: Option<Res<crate::ui::inventory::InventoryScreenState>>,
     knapping_state: Option<Res<crate::ui::knapping::KnappingState>>,
+    clay_state: Option<Res<crate::ui::clay_forming::ClayFormingState>>,
 ) {
     if let Ok(window) = q_windows.get_single() {
         if window.cursor.grab_mode != CursorGrabMode::Locked {
@@ -66,6 +138,12 @@ fn player_input_capture(
     }
 
     if let Some(ref state) = knapping_state {
+        if state.is_open {
+            return;
+        }
+    }
+
+    if let Some(ref state) = clay_state {
         if state.is_open {
             return;
         }
@@ -223,6 +301,7 @@ fn toggle_grab_cursor(
     mut focus_events: EventReader<bevy::window::WindowFocused>,
     inv_state: Option<Res<crate::ui::inventory::InventoryScreenState>>,
     knapping_state: Option<Res<crate::ui::knapping::KnappingState>>,
+    clay_state: Option<Res<crate::ui::clay_forming::ClayFormingState>>,
     mut initial_grab_done: Local<bool>,
     mut cursor_just_locked: ResMut<CursorJustLocked>,
 ) {
@@ -257,7 +336,8 @@ fn toggle_grab_cursor(
 
     let inv_is_open = inv_state.as_ref().map_or(false, |s| s.is_open);
     let knapping_is_open = knapping_state.as_ref().map_or(false, |s| s.is_open);
-    let ui_is_open = inv_is_open || knapping_is_open;
+    let clay_is_open = clay_state.as_ref().map_or(false, |s| s.is_open);
+    let ui_is_open = inv_is_open || knapping_is_open || clay_is_open;
 
     // 🚀 規則 2：聚焦時才置中鎖定 (開局首次聚焦就緒或重新獲得焦點時)
     let should_focus_lock = (!*initial_grab_done || gained_focus) && !ui_is_open;
@@ -307,8 +387,14 @@ pub fn player_look(
     q_windows: Query<&Window, With<PrimaryWindow>>,
     mut shake: Option<ResMut<ScreenShake>>,
     knapping_state: Option<Res<crate::ui::knapping::KnappingState>>,
+    clay_state: Option<Res<crate::ui::clay_forming::ClayFormingState>>,
 ) {
     if let Some(ref state) = knapping_state {
+        if state.is_open {
+            return;
+        }
+    }
+    if let Some(ref state) = clay_state {
         if state.is_open {
             return;
         }
@@ -622,19 +708,35 @@ fn player_interaction(
     ),
     mut world: ResMut<WorldManager>,
     registry: Res<ItemRegistry>,
-    mut particle_mgr: ResMut<crate::render::particles::ParticleManager>,
-    mut torch_burn_mgr: ResMut<crate::world::TorchBurnManager>,
+    fx: (
+        ResMut<crate::render::particles::ParticleManager>,
+        EventWriter<crate::audio::PlaySfxEvent>,
+    ),
+    mut world_timers: (
+        ResMut<crate::world::TorchBurnManager>,
+        ResMut<crate::world::PitKilnManager>,
+    ),
     q_camera: Query<&GlobalTransform, With<PlayerCamera>>,
     mut q_primary_window: Query<&mut Window, With<PrimaryWindow>>,
     mut q_player: Query<(&Transform, &mut Player, &mut Inventory, Option<&mut PlayerVitals>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     gt: Res<crate::render::textures::GameTextures>,
     cursor_just_locked: Res<CursorJustLocked>,
-    mut knapping_state: Option<ResMut<crate::ui::knapping::KnappingState>>,
-    mut q_knapping_root: Query<&mut Visibility, (With<crate::ui::knapping::KnappingRootNode>, Without<crate::ui::inventory::InventoryRootNode>)>,
+    mut crafting_states: (
+        Option<ResMut<crate::ui::knapping::KnappingState>>,
+        Option<ResMut<crate::ui::clay_forming::ClayFormingState>>,
+    ),
+    mut crafting_roots: (
+        Query<&mut Visibility, (With<crate::ui::knapping::KnappingRootNode>, Without<crate::ui::inventory::InventoryRootNode>, Without<crate::ui::clay_forming::ClayFormingRootNode>)>,
+        Query<&mut Visibility, (With<crate::ui::clay_forming::ClayFormingRootNode>, Without<crate::ui::inventory::InventoryRootNode>, Without<crate::ui::knapping::KnappingRootNode>)>,
+    ),
 ) {
     let (mouse_keys, kbd_keys) = inputs;
     let (weather, calendar, cycle) = weather_env;
+    let (mut particle_mgr, mut sfx) = fx;
+    let (ref mut torch_burn_mgr, ref mut pit_kiln_mgr) = world_timers;
+    let (ref mut knapping_state, ref mut clay_state) = crafting_states;
+    let (ref mut q_knapping_root, ref mut q_clay_root) = crafting_roots;
     let Ok(mut window) = q_primary_window.get_single_mut() else { return; };
     if window.cursor.grab_mode != CursorGrabMode::Locked || cursor_just_locked.0 { return; }
     
@@ -736,6 +838,45 @@ fn player_interaction(
                     println!("[Knapping] Opened 5x5 Knapping interface! Click stone flakes to shape tool heads!");
                     return;
                 }
+            } else if selected.item_type == ItemType::Clay
+                && selected.count >= 2
+                && kbd_keys.pressed(KeyCode::ControlLeft)
+            {
+                if let Some(ref mut c_state) = clay_state {
+                    c_state.is_open = true;
+                    c_state.reset_grid();
+                    if let Ok(mut vis) = q_clay_root.get_single_mut() {
+                        *vis = Visibility::Inherited;
+                    }
+                    window.cursor.grab_mode = CursorGrabMode::None;
+                    window.cursor.visible = true;
+                    println!("[ClayForming] Opened 5x5 Clay Forming interface! Sculpt an Unfired Jug or Bowl.");
+                    return;
+                }
+            } else if selected.item_type == ItemType::CeramicJugWater {
+                // 🏺 隨身陶罐飲水：隨時右鍵飲用 1 口 (+35 口渴)，喝完自動還原為空陶罐
+                if let Some(ref mut vitals) = maybe_vitals {
+                    if vitals.thirst < vitals.max_thirst {
+                        vitals.thirst = (vitals.thirst + 35.0).min(vitals.max_thirst);
+                        let sel_idx = inventory.selected_slot;
+                        let remaining = selected.durability.unwrap_or(1).saturating_sub(1);
+                        if remaining == 0 {
+                            inventory.set_slot(sel_idx, Some(ItemStack::new(ItemType::CeramicJugEmpty, 1, &registry)));
+                            println!("[Pottery] Drank last sip from Ceramic Jug! Jug is now empty.");
+                        } else {
+                            inventory.set_slot(
+                                sel_idx,
+                                Some(ItemStack::new_with_durability(ItemType::CeramicJugWater, 1, remaining)),
+                            );
+                            println!("[Pottery] Drank from Ceramic Jug! Thirst: {:.1}% ({} sips left)", vitals.thirst, remaining);
+                        }
+                        if let Ok(cam_tf) = q_camera.get_single() {
+                            particle_mgr.spawn_debris(cam_tf.translation() + *cam_tf.forward() * 0.7, Color::srgb_u8(60, 155, 245), 8);
+                        }
+                        sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::DrinkWater));
+                        return;
+                    }
+                }
             }
         }
     }
@@ -765,6 +906,11 @@ fn player_interaction(
                     // 🚀 零硬度方塊 (如火把)：直接秒碎
                     let color = crate::render::particles::get_block_debris_color(old_block);
                     particle_mgr.spawn_debris(block_pos.as_vec3() + 0.5, color, 6);
+                    sfx.send(crate::audio::PlaySfxEvent::with_params(
+                        crate::audio::SfxKind::Block(old_block.sound_category()),
+                        0.75,
+                        1.05,
+                    ));
 
                     world.set_block_global(block_pos, BlockType::Air, &mut commands);
                     crate::world::fluid::wake_up_fluids_in_radius(&mut world, block_pos);
@@ -832,14 +978,44 @@ fn player_interaction(
                     }
 
                     if player.mining_progress >= 1.0 {
-                        // 方塊徹底破碎！噴發 14 顆碎裂粒子
+                        // 方塊徹底破碎！噴發 14 顆碎裂粒子與材質音效
                         let burst_color = crate::render::particles::get_block_debris_color(old_block);
                         particle_mgr.spawn_debris(block_pos.as_vec3() + 0.5, burst_color, 14);
+                        sfx.send(crate::audio::PlaySfxEvent::with_params(
+                            crate::audio::SfxKind::Block(old_block.sound_category()),
+                            0.85,
+                            0.94,
+                        ));
 
                         world.set_block_global(block_pos, BlockType::Air, &mut commands);
                         crate::world::fluid::wake_up_fluids_in_radius(&mut world, block_pos);
                         if old_block.is_torch() {
                             torch_burn_mgr.remove(block_pos);
+                        }
+                        if old_block == BlockType::PitKiln || old_block == BlockType::PitKilnLit {
+                            pit_kiln_mgr.remove(block_pos);
+                        }
+
+                        // 🚀 先結算鬆散土壤重力與滑坡，避免剛噴出的掉落物被下一行瞬移落下的沙塊活埋！
+                        crate::world::soil::wake_up_soils_in_radius(
+                            &mut world,
+                            &mut commands,
+                            &mut particle_mgr,
+                            block_pos,
+                        );
+
+                        // 若原格已被滑落沙塊填滿，則朝玩家微偏移或上移至安全空氣格再生成掉落物
+                        let mut safe_drop_voxel = block_pos;
+                        if world.get_block_global(safe_drop_voxel).is_solid() {
+                            if !world.get_block_global(hit.adjacent_pos).is_solid() {
+                                safe_drop_voxel = hit.adjacent_pos;
+                            } else {
+                                while world.get_block_global(safe_drop_voxel).is_solid()
+                                    && safe_drop_voxel.y < block_pos.y + 4
+                                {
+                                    safe_drop_voxel.y += 1;
+                                }
+                            }
                         }
 
                         if can_harvest {
@@ -847,7 +1023,7 @@ fn player_interaction(
                             if !old_block.is_log() {
                                 if let Some(drop_item) = get_block_drop(old_block) {
                                     if gt.ready {
-                                        let drop_pos = block_pos.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
+                                        let drop_pos = safe_drop_voxel.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
                                         let angle = (block_pos.x.wrapping_mul(37) ^ block_pos.z.wrapping_mul(17) ^ block_pos.y) as f32;
                                         let drop_vel = Vec3::new(angle.cos() * 1.2, 2.8, angle.sin() * 1.2);
                                         crate::item::spawn_item_drop(
@@ -868,7 +1044,7 @@ fn player_interaction(
                                 let flint_chance = ((block_pos.x.wrapping_mul(73) ^ block_pos.z.wrapping_mul(31) ^ block_pos.y) & 0xFF) as f32 / 255.0;
                                 if (old_block == BlockType::Dirt || old_block == BlockType::Grass) && flint_chance < 0.15 {
                                     if gt.ready {
-                                        let flint_pos = block_pos.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
+                                        let flint_pos = safe_drop_voxel.as_vec3() + Vec3::new(0.5, 0.5, 0.5);
                                         let flint_vel = Vec3::new(0.5, 2.2, -0.5);
                                         crate::item::spawn_item_drop(
                                             &mut commands,
@@ -919,29 +1095,48 @@ fn player_interaction(
                             old_block,
                         );
 
-                        // 🚀 鬆散土壤自然滑坡與重力喚醒 (Sand / Gravel Angle of Repose)
-                        crate::world::soil::wake_up_soils_in_radius(
-                            &mut world,
-                            &mut commands,
-                            &mut particle_mgr,
-                            block_pos,
-                        );
-
                         inventory.damage_selected_tool(1);
                         player.reset_mining();
                     }
                 }
             } else if right {
-                // 🚀 生理口渴飲水交互：若對準水源或相鄰格為水，且未手持可放置方塊時，飲水補充水份
+                // 🔥 點燃地穴土窯 (PitKiln -> PitKilnLit)：手持火把或燧石右鍵未點燃的土窯
+                if hit.block_type == BlockType::PitKiln {
+                    let can_ignite = inventory.selected_item().map_or(false, |it| {
+                        it.item_type == ItemType::Torch || it.item_type == ItemType::Flint
+                    });
+                    if can_ignite {
+                        if !pit_kiln_mgr.kilns.contains_key(&block_pos) {
+                            pit_kiln_mgr.register_unlit(block_pos, ItemType::CeramicJugEmpty);
+                        }
+                        if pit_kiln_mgr.ignite(block_pos) {
+                            world.set_block_global(block_pos, BlockType::PitKilnLit, &mut commands);
+                            particle_mgr.spawn_debris(block_pos.as_vec3() + Vec3::new(0.5, 1.05, 0.5), Color::srgb_u8(255, 145, 30), 14);
+                            sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::FireIgnite));
+                            println!("[PitKiln] Ignited Pit Kiln! Firing will complete in {:.0}s.", crate::world::pottery::PIT_KILN_BURN_SECONDS);
+                        }
+                        return;
+                    }
+                }
+
+                // 🚀 生理口渴飲水 / 陶罐盛水交互
                 let is_water_target = world.get_fluid_global(place_pos) > 0 || world.get_fluid_global(block_pos + IVec3::Y) > 0;
+                let holding_empty_jug = inventory.selected_item().map_or(false, |it| it.item_type == ItemType::CeramicJugEmpty);
                 let holding_placeable_block = inventory.selected_item().and_then(|it| registry.get(it.item_type)).map_or(false, |def| matches!(def.kind, ItemKind::Block(_)));
 
-                if is_water_target && !holding_placeable_block {
+                if is_water_target && holding_empty_jug {
+                    let sel_idx = inventory.selected_slot;
+                    inventory.set_slot(sel_idx, Some(ItemStack::new(ItemType::CeramicJugWater, 1, &registry)));
+                    particle_mgr.spawn_debris(place_pos.as_vec3() + 0.5, Color::srgb_u8(60, 155, 245), 10);
+                    sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::WaterSplash));
+                    println!("[Pottery] Filled Ceramic Jug with fresh water (4/4 sips)!");
+                } else if is_water_target && !holding_placeable_block {
                     if let Some(ref mut vitals) = maybe_vitals {
                         if vitals.thirst < vitals.max_thirst {
                             vitals.thirst = (vitals.thirst + 30.0).min(vitals.max_thirst);
                             vitals.wetness = (vitals.wetness + 0.15).min(1.0);
                             particle_mgr.spawn_debris(place_pos.as_vec3() + 0.5, Color::srgb_u8(60, 140, 240), 10);
+                            sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::DrinkWater));
                             println!("[Vitals] Drank water! Thirst restored to: {:.1}%", vitals.thirst);
                         }
                     }
@@ -959,7 +1154,20 @@ fn player_interaction(
 
                     if !player_aabb.intersects(&block_aabb) {
                         if let Some(selected_item) = inventory.selected_item().cloned() {
-                            if let Some(def) = registry.get(selected_item.item_type) {
+                            if matches!(selected_item.item_type, ItemType::UnfiredJug | ItemType::UnfiredBowl) {
+                                // 🏺 放置生胚建立地穴土窯 (Pit Kiln)
+                                let product = if selected_item.item_type == ItemType::UnfiredJug {
+                                    ItemType::CeramicJugEmpty
+                                } else {
+                                    ItemType::CeramicBowl
+                                };
+                                world.set_block_global(place_pos, BlockType::PitKiln, &mut commands);
+                                crate::world::fluid::wake_up_fluids_in_radius(&mut world, place_pos);
+                                pit_kiln_mgr.register_unlit(place_pos, product);
+                                inventory.consume_selected(1);
+                                particle_mgr.spawn_debris(place_pos.as_vec3() + 0.5, Color::srgb_u8(190, 165, 90), 10);
+                                println!("[PitKiln] Built Pit Kiln! Right-click with a Torch or Flint to ignite.");
+                            } else if let Some(def) = registry.get(selected_item.item_type) {
                                 if let ItemKind::Block(base_block) = def.kind {
                                     if selected_item.count > 0 {
                                         let current_block = if base_block == BlockType::Torch {
@@ -971,6 +1179,11 @@ fn player_interaction(
                                         if current_block != BlockType::Air {
                                             world.set_block_global(place_pos, current_block, &mut commands);
                                             crate::world::fluid::wake_up_fluids_in_radius(&mut world, place_pos);
+                                            sfx.send(crate::audio::PlaySfxEvent::with_params(
+                                                crate::audio::SfxKind::Block(current_block.sound_category()),
+                                                0.70,
+                                                1.08,
+                                            ));
 
                                             // 🚀 鬆散土壤放置時即時結算垂直重力與安息角滑坡
                                             if crate::world::soil::is_loose_soil(current_block) {
@@ -1020,6 +1233,23 @@ fn player_interaction(
             player.reset_mining();
 
             if right {
+                // 🏺 對空右鍵手持 >= 2 黏土也可直接開啟 5x5 黏土捏製介面
+                if let Some(selected) = inventory.selected_item().cloned() {
+                    if selected.item_type == ItemType::Clay && selected.count >= 2 {
+                        if let Some(ref mut c_state) = clay_state {
+                            c_state.is_open = true;
+                            c_state.reset_grid();
+                            if let Ok(mut vis) = q_clay_root.get_single_mut() {
+                                *vis = Visibility::Inherited;
+                            }
+                            window.cursor.grab_mode = CursorGrabMode::None;
+                            window.cursor.visible = true;
+                            println!("[ClayForming] Opened 5x5 Clay Forming interface! Sculpt an Unfired Jug or Bowl.");
+                            return;
+                        }
+                    }
+                }
+
                 let p_feet = IVec3::new(
                     player_transform.translation.x.floor() as i32,
                     player_transform.translation.y.floor() as i32,
@@ -1027,7 +1257,13 @@ fn player_interaction(
                 );
                 let in_water = world.get_fluid_global(p_feet) > 0 || world.get_fluid_global(p_feet + IVec3::Y) > 0;
                 if in_water {
-                    if let Some(ref mut vitals) = maybe_vitals {
+                    let holding_empty_jug = inventory.selected_item().map_or(false, |it| it.item_type == ItemType::CeramicJugEmpty);
+                    if holding_empty_jug {
+                        let sel_idx = inventory.selected_slot;
+                        inventory.set_slot(sel_idx, Some(ItemStack::new(ItemType::CeramicJugWater, 1, &registry)));
+                        particle_mgr.spawn_debris(player_transform.translation, Color::srgb_u8(60, 155, 245), 10);
+                        println!("[Pottery] Filled Ceramic Jug while submerged (4/4 sips)!");
+                    } else if let Some(ref mut vitals) = maybe_vitals {
                         if vitals.thirst < vitals.max_thirst {
                             vitals.thirst = (vitals.thirst + 30.0).min(vitals.max_thirst);
                             vitals.wetness = 1.0;
@@ -1036,7 +1272,7 @@ fn player_interaction(
                         }
                     }
                 } else if forward.y > 0.65 && weather.intensity > 0.25 {
-                    // 🌧️ 甘霖解渴：雨天戶外抬頭仰望天空右鍵可直接接雨水解渴
+                    // 🌧️ 甘霖解渴 / 雨天盛滿陶罐：雨天戶外抬頭仰望天空右鍵可直接接雨水
                     let eye_pos = p_feet + IVec3::Y;
                     let sky_light = world.get_sky_light_global(eye_pos);
                     if sky_light >= 13 {
@@ -1047,7 +1283,13 @@ fn player_interaction(
                             climate.rainfall,
                         );
                         if matches!(local_w, crate::world::WeatherType::Rain | crate::world::WeatherType::Thunderstorm) {
-                            if let Some(ref mut vitals) = maybe_vitals {
+                            let holding_empty_jug = inventory.selected_item().map_or(false, |it| it.item_type == ItemType::CeramicJugEmpty);
+                            if holding_empty_jug {
+                                let sel_idx = inventory.selected_slot;
+                                inventory.set_slot(sel_idx, Some(ItemStack::new(ItemType::CeramicJugWater, 1, &registry)));
+                                particle_mgr.spawn_debris(start + *forward * 0.9, Color::srgb_u8(90, 175, 250), 10);
+                                println!("[Pottery] Collected rainwater into Ceramic Jug (4/4 sips)!");
+                            } else if let Some(ref mut vitals) = maybe_vitals {
                                 if vitals.thirst < vitals.max_thirst {
                                     vitals.thirst = (vitals.thirst + 10.0).min(vitals.max_thirst);
                                     vitals.wetness = (vitals.wetness + 0.04).min(1.0);

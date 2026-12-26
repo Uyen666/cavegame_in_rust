@@ -43,6 +43,10 @@ pub const TEXTURES: &[&str] = &[
     "spruce_log_top",    // 28
     "spruce_leaves",     // 29
     "ice",               // 30
+    "hay_block_top",     // 31
+    "hay_block_side",    // 32
+    "magma",             // 33
+    "terracotta",        // 34
 ];
 
 /// Downsamples an RGBA8 sRGB image by 2× in linear light with alpha-weighted color averaging.

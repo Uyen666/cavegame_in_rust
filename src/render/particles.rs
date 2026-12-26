@@ -85,6 +85,8 @@ pub fn get_block_debris_color(block: BlockType) -> Color {
         BlockType::SpruceLog => Color::srgb(0.25, 0.17, 0.10),
         BlockType::SpruceLeaves => Color::srgb(0.16, 0.34, 0.22),
         BlockType::Ice => Color::srgba(0.68, 0.86, 1.0, 0.85),
+        BlockType::PitKiln => Color::srgb(0.76, 0.66, 0.34),
+        BlockType::PitKilnLit => Color::srgb(0.92, 0.42, 0.14),
         BlockType::Torch
         | BlockType::TorchWallN
         | BlockType::TorchWallS

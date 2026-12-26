@@ -1196,6 +1196,8 @@ pub fn build_item_drop_mesh(item_type: crate::item::ItemType, sky_light: u8, blo
         ItemType::StoneAxe | ItemType::StonePickaxe | ItemType::StoneShovel => 19,
         ItemType::IronAxe | ItemType::IronPickaxe | ItemType::IronShovel => 20,
         ItemType::FlintAxe | ItemType::FlintPickaxe | ItemType::FlintShovel | ItemType::FlintKnife => 15,
+        ItemType::UnfiredJug | ItemType::UnfiredBowl => 21, // raw clay layer
+        ItemType::CeramicJugEmpty | ItemType::CeramicJugWater | ItemType::CeramicBowl => 34, // terracotta layer
         _ => 0, // Fallback Stone
     };
 

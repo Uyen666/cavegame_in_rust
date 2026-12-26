@@ -266,6 +266,7 @@ fn update_debug_text(
 
     let season_offset = calendar.temperature_offset_c(cycle.time);
     let climate = world_manager.sample_climate_seasonal(foot_pos, season_offset);
+    let micro = crate::world::microclimate::evaluate_microclimate(&world_manager, eye_pos, climate.temp_c);
     let local_weather = crate::world::weather::effective_weather_at(
         weather.current,
         climate.temp_c,
@@ -280,7 +281,7 @@ fn update_debug_text(
          {}\
          Date: Year {} | {} (M{}/D{}) {:02}:{:02} | Season Shift: {:+.1} C [F3+N: Next Season]\n\
          Weather: {} (Local: {}) | Intensity: {:.0}% | Clouds: {:.0}% [F3+M: Cycle Weather]\n\
-         Biome: {} | Ambient: {:.1} C | Rain: {:.0}%\n\
+         Biome: {} | Ambient: {:.1} C | Rain: {:.0}% | Shelter: {} | Heat: {:+.1} C (Eff: {:.1} C)\n\
          Pos: X: {:.2}, Y: {:.2}, Z: {:.2}\n\
          Chunk: CX: {}, CY: {}, CZ: {} [bx: {}, by: {}, bz: {}]\n\
          Client Light: Eye: {:.1} (sky: {}, block: {})\n\
@@ -293,6 +294,7 @@ fn update_debug_text(
         calendar.year, calendar.sub_season_name(), calendar.month(), calendar.day_of_month(), hour_int, minute_int, season_offset,
         weather.current.display_name(), local_weather.display_name(), weather.intensity * 100.0, weather.cloud_coverage * 100.0,
         climate.biome.display_name(), climate.temp_c, climate.rainfall * 100.0,
+        micro.shelter.display_name(), micro.heat_bonus_c, micro.effective_temp_c,
         x, y, z,
         chunk_pos.x, chunk_pos.y, chunk_pos.z, local_pos.x, local_pos.y, local_pos.z,
         eye_eff, eye_sky, eye_block,

@@ -8,12 +8,13 @@ mod phys;
 mod ui;
 mod config;
 mod item;
+mod audio;
 
 #[derive(States, Debug, Clone, Copy, Eq, PartialEq, Hash, Default)]
 pub enum GameState {
+    #[default]
     MainMenu,
     WorldCreation,
-    #[default]
     InGame,
     Settings,
 }
@@ -68,6 +69,7 @@ fn main() {
         .add_plugins(player::PlayerPlugin)
         .add_plugins(phys::PhysicsPlugin)
         .add_plugins(item::ItemPlugin)
+        .add_plugins(audio::GameAudioPlugin)
         .add_systems(
             FixedUpdate,
             (

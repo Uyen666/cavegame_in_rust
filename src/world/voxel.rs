@@ -29,6 +29,8 @@ pub enum BlockType {
     SpruceLog = 20,
     SpruceLeaves = 21,
     Ice = 22,
+    PitKiln = 23,
+    PitKilnLit = 24,
 }
 
 impl BlockType {
@@ -105,7 +107,6 @@ impl BlockType {
     }
 
     #[inline(always)]
-    #[allow(dead_code)] // 預留供未來音效系統 (方塊敲擊、放置、走動音效) 調用
     pub fn sound_category(self) -> SoundCategory {
         self.definition().sound_category
     }

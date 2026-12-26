@@ -29,7 +29,7 @@ pub fn update_soil_physics_at(
     while pos.y > 0 {
         let below_pos = pos + IVec3::NEG_Y;
         let block_below = world.get_block_global(below_pos);
-        if block_below == BlockType::Air || block_below.is_torch() {
+        if block_below == BlockType::Air {
             world.set_block_global(pos, BlockType::Air, commands);
             world.set_block_global(below_pos, block, commands);
             pos = below_pos;
@@ -40,7 +40,7 @@ pub fn update_soil_physics_at(
     }
 
     if moved {
-        particle_mgr.spawn_debris(pos.as_vec3() + 0.5, debris_color, 4);
+        particle_mgr.spawn_debris(pos.as_vec3() + 0.5, debris_color, 2);
     }
 
     // 若已下落至世界底層 (Y <= 0)，停止後續滑坡判定
@@ -68,12 +68,11 @@ pub fn update_soil_physics_at(
         let side_block = world.get_block_global(side_pos);
         let side_below_block = world.get_block_global(side_below);
 
-        // 若側方為空氣且側下方亦為空氣，代表該處斜率超過自然安息角，觸發斜向滑移！
-        if (side_block == BlockType::Air || side_block.is_torch()) 
-            && (side_below_block == BlockType::Air || side_below_block.is_torch()) {
+        // 若側方為空氣且側下方亦為空氣，代表該處斜率超過自然安息角，觸發斜向滑移（不吞噬火把）
+        if side_block == BlockType::Air && side_below_block == BlockType::Air {
             world.set_block_global(pos, BlockType::Air, commands);
             world.set_block_global(side_below, block, commands);
-            particle_mgr.spawn_debris(side_below.as_vec3() + 0.5, debris_color, 6);
+            particle_mgr.spawn_debris(side_below.as_vec3() + 0.5, debris_color, 2);
 
             // 滑移後遞歸檢查是否在側下方繼續垂墜下落或進一步滑坡
             update_soil_physics_at(world, commands, particle_mgr, side_below);
@@ -84,7 +83,7 @@ pub fn update_soil_physics_at(
     moved
 }
 
-/// 喚醒指定半徑內的鬆散土石進行重力/滑坡檢查 (由下至上層序掃描，維持骨牌連續重力下落)
+/// 喚醒指定半徑內的鬆散土石進行重力/滑坡檢查 (緊鄰 3x3 區域由下至上掃描，避免過度大面積瞬移塌方)
 pub fn wake_up_soils_in_radius(
     world: &mut WorldManager,
     commands: &mut Commands,
@@ -92,8 +91,8 @@ pub fn wake_up_soils_in_radius(
     center: IVec3,
 ) {
     for dy in 1..=3 {
-        for dx in -2..=2 {
-            for dz in -2..=2 {
+        for dx in -1..=1 {
+            for dz in -1..=1 {
                 let check_pos = center + IVec3::new(dx, dy, dz);
                 update_soil_physics_at(world, commands, particle_mgr, check_pos);
             }

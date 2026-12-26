@@ -7,7 +7,9 @@
 ### 📂 目錄結構與分工
 ```text
 src/
-├── config.rs       (全域參數配置與設定檔，包含遊戲與渲染各項常數)
+├── audio/          (程序化 PCM 音效合成與事件驅動播放引擎，零外部音檔依賴)
+│   └── mod.rs      (ProceduralSound Decodable 資源、全材質 SoundCategory 合成、腳步／水花／雷鳴／點火／UI 音效)
+├── config.rs       (全域參數配置與設定檔，包含視距、世界曲率、平滑光照、主音量與物理常數)
 ├── main.rs         (狀態機初始化與全域 Plugin 註冊，程式進入點)
 ├── item/           (一級物品與背包模組，專職處理物品、工具註冊表與 ItemStack/Inventory 背包模型)
 │   └── mod.rs      (ItemType, ItemKind, ItemDefinition, ItemRegistry, ItemStack, Inventory Component 與掉落函數)
@@ -29,11 +31,12 @@ src/
 │   └── weather.rs  (視錐局部零分配雨絲／雪花粒子池與天空光屋頂遮蔽判定)
 ├── ui/             (使用者介面模組)
 │   ├── mod.rs      (UI 系統入口)
-│   ├── debug.rs    (F3 定時除錯疊加層、區塊狀態、生理數值與平滑光照動態開關)
-│   ├── hud.rs      (遊戲 HUD、準星、3D 離屏渲染 Hotbar 與 Vitals 體徵數值狀態條)
+│   ├── clay_forming.rs (5x5 黏土捏製介面：陶罐與陶碗生胚雕塑)
+│   ├── debug.rs    (F3 定時除錯疊加層、區塊狀態、氣候／天氣／微氣候與快捷測試鍵)
+│   ├── hud.rs      (遊戲 HUD、準星、3D 離屏渲染 Hotbar、Vitals 狀態條與失溫／中暑邊緣視效)
 │   ├── inventory.rs(36 格全功能沉浸式背包管理介面)
-│   ├── main_menu.rs(預留主選單介面)
-│   └── settings.rs (預留設定選單介面)
+│   ├── main_menu.rs(實時 3D 遠景背景之主選單介面：進入世界、設定與離開)
+│   └── settings.rs (即時設定與暫停選單 `[TAB]`：視距、世界曲率、平滑光照、主音量與隨機種子重開)
 ├── utils/          (通用工具模組)
 │   ├── mod.rs      (模組導出)
 │   └── math.rs     (全域坐標轉換、區塊索引映射、3D DDA 體素射線步進與基礎數學常數)
@@ -42,6 +45,8 @@ src/
     ├── biome.rs    (Whittaker 雙軸氣候模型：溫度場、降水場、海拔直減率與 5 大生態系分類)
     ├── calendar.rs (Layer 2 天文日曆 GameCalendar、四季溫差／葉色／冬霜曲線與節流水冰相變)
     ├── weather.rs  (Layer 3 五態動態天氣狀態機、局域溫濕度雨轉雪／沙漠抑雨、風向與閃電)
+    ├── pottery.rs  (Layer 4 地穴土窯 PitKilnManager 慢燒生命週期與陶器產出)
+    ├── microclimate.rs (Layer 4 庇護所封閉偵測與 8 格熱源 BFS 空間對流)
     ├── systems.rs  (Bevy ECS 系統分流：處理實體生成、網格髒污追蹤與非同步加載輪詢)
     ├── chunk.rs    (Chunk 實體結構與 1D 扁平化 ChunkBuffer，儲存方塊資料)
     ├── collapse.rs (地質結構穩定度、礦坑木支架與覆岩應力坍塌物理)
@@ -483,3 +488,15 @@ src/
     - 生理閉環整合：露天淋雨／降雪持續拉升 `wetness` 引發低溫失溫威脅、遮蔽或火把可避雨烘乾；雨天戶外仰望天空右鍵可直接接雨水回復口渴度。
     - F3 Debug HUD 顯示完整年月日／季節溫偏與全域／局域天氣狀態，並提供 `F3 + N`（切下一季）與 `F3 + M`（切換天氣）即時驗證熱鍵。
   - **UI 3D 預覽離屏相機競態根治 (`src/ui/hud.rs`, `src/render/textures.rs`)**：建立獨立不可變日間攝影棚材質 `ui_preview_material`（隔離晝夜／水下／曲率），並讓 `manage_ui_camera_sleep` 等待 `shaders/voxel.wgsl` 載入完成後才倒數 15 幀休眠＋掛載 `NoFrustumCulling`，根除冷啟動時 Hotbar／背包 3D 方塊圖示空白問題；同步清除 HUD 體溫 `°` 缺字方框。
+
+- **12/26 Layer 4 陶器時代、微氣候熱擴散、主選單／即時設定與程序化音效系統全面實裝**:
+  - **Layer 4 陶器文明閉環 (`src/ui/clay_forming.rs`, `src/world/pottery.rs`, `item/mod.rs`, `player/mod.rs`)**：
+    - 實作 5×5 黏土捏胚介面（手持 `>= 2 Clay` 蹲下右鍵或對空右鍵開啟），支援 `Ceramic Jug` 與 `Ceramic Bowl` 雙配方幽靈導引，雕塑 `UnfiredJug` / `UnfiredBowl`。
+    - 新增 `BlockType::PitKiln`（未點燃草捆土窯，Layer 31/32/34）與 `BlockType::PitKilnLit`（14 級發光慢燒土窯，Layer 33/34），實測突破舊 32 層貼圖上限；手持生胚右鍵地表搭建土窯，以火把／燧石點燃 20s 慢燒冒煙並噴出燒製成品 `CeramicJugEmpty` / `CeramicBowl`。
+    - 陶罐隨身飲水閉環：空陶罐對水體或雨天對天空右鍵盛滿 `CeramicJugWater`（4/4 口耐久條直觀顯示），隨時右鍵飲用 `+35` 口渴度，喝完自動還原為空陶罐。
+  - **Layer 4 微氣候庇護所、熱擴散 BFS 與體溫邊緣視效 (`src/world/microclimate.rs`, `vitals.rs`, `hud.rs`, `debug.rs`)**：
+    - 實作屋頂＋三向牆壁庇護所分級（`Exposed / Roofed / Enclosed`）與半徑 8 格具固體隔牆遮蔽之 3D 熱源 BFS（支援 `Torch` 與 `PitKilnLit`）；封閉室內自動保溫並提升 1.35× 熱量留存，同時實裝高溫沙漠中暑機制（`> 38.5°C` 扣血）。
+    - HUD 掛載 `ThermalVignetteNode` 全螢幕邊緣視效（失溫冰霜藍框、中暑熱浪橘框），F3 同步顯示庇護所等級、BFS 熱量增益與實感溫度。
+  - **主選單、即時設定選單與程序化 PCM 音效 (`src/ui/main_menu.rs`, `src/ui/settings.rs`, `src/audio/mod.rs`)**：
+    - 啟動進入實時 3D 遠景背景之 `MainMenu`（`PLAY / SETTINGS / QUIT`）；遊戲中按 `[TAB]` 隨時呼出即時設定與暫停選單，支援即時調整視距（`6..=16` 區塊）、世界曲率開關、平滑光照 AO、主音量與隨機種子重開世界，返回遊戲自動刷新 HUD 並鎖定游標。
+    - 建立零外部音檔依賴之 `GameAudioPlugin`（基於 Bevy 0.14 `Decodable`），為全部 7 類方塊 `SoundCategory` 及濺水、飲水、點火、黏土捏塑、雷鳴、UI 點擊合成獨立 PCM 波形，全面接入挖掘、放置、材質腳步聲、涉水與雷暴閃電。

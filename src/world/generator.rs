@@ -310,13 +310,22 @@ impl<N: NoiseModule> TerrainGenerator<N> {
 
             // 🏖️ 水岸交界沉積帶 (SEA_LEVEL - 6 <= gy <= SEA_LEVEL + 4)：沙灘、礫石、生黏土與沼澤泥地！
             if gy <= SEA_LEVEL + 4 && gy >= SEA_LEVEL - 6 {
-                // 淺水與河岸生黏土沉積帶 (Clay Beds)
-                if gy <= SEA_LEVEL + 1 && gy >= SEA_LEVEL - 4 {
+                // 淺水與河岸生黏土沉積帶 (Clay Beds：水線上下露頭，讓草原／森林／沼澤水岸皆可尋獲)
+                if gy <= SEA_LEVEL + 2 && gy >= SEA_LEVEL - 4 {
                     if climate.biome == Biome::Swamp {
                         return if patch_hash % 10 < 5 { BlockType::Clay } else { BlockType::Mud };
                     }
-                    if climate.biome != Biome::Desert && climate.rainfall >= 0.42 && patch_hash % 10 < 3 {
-                        return BlockType::Clay;
+                    if climate.biome != Biome::Desert {
+                        let clay_threshold = if climate.rainfall >= 0.45 {
+                            3 // 溫帶濕潤林岸 30%
+                        } else if climate.rainfall >= 0.28 {
+                            2 // 溫帶草原水岸 20%（含預設出生點水岸）
+                        } else {
+                            0
+                        };
+                        if clay_threshold > 0 && (patch_hash % 10) < clay_threshold {
+                            return BlockType::Clay;
+                        }
                     }
                 }
                 if climate.biome == Biome::Swamp && gy > SEA_LEVEL + 1 {
@@ -798,6 +807,32 @@ mod tests {
         }
         assert!(saw_clay, "Swamp shoreline must deposit Clay beds");
         assert!(saw_mud, "Swamp shoreline must deposit Mud beds");
+
+        // 2b. 溫帶草原水岸（降水 34%，對應預設出生點）也應自然沉積生黏土斑塊
+        let plains_climate = ClimateSample {
+            base_temp_c: 14.0,
+            temp_c: 14.0,
+            rainfall: 0.34,
+            biome: Biome::Plains,
+        };
+        let mut saw_plains_clay = false;
+        for px in 0..32 {
+            let b = gen.resolve_block_type_with_climate(
+                px * 4,
+                SEA_LEVEL + 1,
+                0,
+                1.0,
+                (SEA_LEVEL + 1) as f32,
+                0,
+                &[1.0, -1.0],
+                plains_climate,
+            );
+            if b == BlockType::Clay {
+                saw_plains_clay = true;
+                break;
+            }
+        }
+        assert!(saw_plains_clay, "Temperate plains shoreline (34% rainfall) must deposit visible Clay beds");
 
         // 3. 寒帶雪線以下覆蓋 Snow
         let snowy = ClimateSample {

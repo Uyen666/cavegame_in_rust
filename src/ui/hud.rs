@@ -130,6 +130,8 @@ pub const PREVIEW_BLOCKS: &[BlockType] = &[
     BlockType::SpruceLog,
     BlockType::SpruceLeaves,
     BlockType::Ice,
+    BlockType::PitKiln,
+    BlockType::PitKilnLit,
 ];
 
 #[derive(Resource, Default)]
@@ -189,6 +191,7 @@ pub fn setup_ui_3d_preview(
             Camera3dBundle {
                 camera: Camera {
                     order: -1, // Render before UI
+                    is_active: false,
                     target: RenderTarget::Image(image_handle),
                     clear_color: ClearColorConfig::Custom(Color::NONE),
                     ..default()
@@ -201,16 +204,17 @@ pub fn setup_ui_3d_preview(
                 transform: Transform::from_xyz(1.8 + offset_x, 1.8, 1.8).looking_at(Vec3::new(0.5 + offset_x, 0.5, 0.5), Vec3::Y),
                 ..default()
             },
-            HotbarPreviewCamera { slot_index: i, needs_render: 15 },
+            HotbarPreviewCamera { slot_index: i, needs_render: 0 },
             layer.clone(),
         ));
 
-        // Preview Mesh
+        // Preview Mesh (hidden until `update_hotbar_ui` populates a non-Air block mesh)
         commands.spawn((
             MaterialMeshBundle {
                 mesh: meshes.add(crate::render::greedy::build_single_voxel_mesh(BlockType::Air)),
                 material: preview_mat.clone(),
                 transform: Transform::from_xyz(offset_x, 0.0, 0.0),
+                visibility: Visibility::Hidden,
                 ..default()
             },
             UiPreviewMesh { slot_index: i, current_block: BlockType::Air },
@@ -539,6 +543,50 @@ pub fn setup_item_icons(
         }
     });
 
+    // 🏺 Pottery vessel procedural icons (created before `create_icon` borrow ends)
+    let make_jug = |body: [u8; 4], highlight: [u8; 4], water_rim: bool| {
+        move |x: u32, y: u32| -> [u8; 4] {
+            let neck = (y >= 2 && y <= 4) && (x >= 6 && x <= 9);
+            let lip = y == 2 && (x >= 5 && x <= 10);
+            let belly = (y >= 5 && y <= 12) && (x >= 4 && x <= 11);
+            let base = y == 13 && (x >= 5 && x <= 10);
+            let handle = (x == 12 && y >= 5 && y <= 9) || (x == 11 && (y == 5 || y == 9));
+            if water_rim && y == 3 && x >= 7 && x <= 8 {
+                [50, 155, 245, 255]
+            } else if lip || neck || belly || base || handle {
+                if (x == 5 || x == 6) && y >= 5 && y <= 10 { highlight } else { body }
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+    };
+    let make_bowl = |body: [u8; 4], highlight: [u8; 4]| {
+        move |x: u32, y: u32| -> [u8; 4] {
+            let rim = y == 7 && (x >= 2 && x <= 13);
+            let mid = (y >= 8 && y <= 10) && (x >= 3 && x <= 12);
+            let low = y == 11 && (x >= 4 && x <= 11);
+            let base = y == 12 && (x >= 5 && x <= 10);
+            let inside = y == 8 && (x >= 5 && x <= 10);
+            if inside {
+                [
+                    (body[0] as u16 * 7 / 10) as u8,
+                    (body[1] as u16 * 7 / 10) as u8,
+                    (body[2] as u16 * 7 / 10) as u8,
+                    255,
+                ]
+            } else if rim || mid || low || base {
+                if x <= 5 && y <= 10 { highlight } else { body }
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+    };
+    let unfired_jug_icon = create_icon(&make_jug([148, 156, 170, 255], [178, 186, 200, 255], false));
+    let unfired_bowl_icon = create_icon(&make_bowl([148, 156, 170, 255], [178, 186, 200, 255]));
+    let ceramic_jug_empty_icon = create_icon(&make_jug([172, 96, 66, 255], [204, 126, 92, 255], false));
+    let ceramic_jug_water_icon = create_icon(&make_jug([172, 96, 66, 255], [204, 126, 92, 255], true));
+    let ceramic_bowl_icon = create_icon(&make_bowl([172, 96, 66, 255], [204, 126, 92, 255]));
+
     let get_icon = |archive_opt: &mut Option<ZipArchive<File>>, images_res: &mut Assets<Image>, name: &str, fallback: Handle<Image>| -> Handle<Image> {
         if let Some(ref mut archive) = archive_opt {
             load_from_zip(archive, images_res, name).unwrap_or(fallback)
@@ -572,6 +620,12 @@ pub fn setup_item_icons(
     icon_map.insert(ItemType::WoodenShovel, get_icon(&mut zip_archive, &mut images, "wooden_shovel", pickaxe_fallback.clone()));
     icon_map.insert(ItemType::StoneShovel, get_icon(&mut zip_archive, &mut images, "stone_shovel", pickaxe_fallback.clone()));
     icon_map.insert(ItemType::IronShovel, get_icon(&mut zip_archive, &mut images, "iron_shovel", pickaxe_fallback.clone()));
+
+    icon_map.insert(ItemType::UnfiredJug, unfired_jug_icon);
+    icon_map.insert(ItemType::UnfiredBowl, unfired_bowl_icon);
+    icon_map.insert(ItemType::CeramicJugEmpty, ceramic_jug_empty_icon);
+    icon_map.insert(ItemType::CeramicJugWater, ceramic_jug_water_icon);
+    icon_map.insert(ItemType::CeramicBowl, ceramic_bowl_icon);
 
     // 🚀 方塊類物品優先注入等角 3D 渲染圖，使背包與 Hotbar 達到極致立體統一
     for &block in PREVIEW_BLOCKS {
@@ -623,7 +677,31 @@ pub struct VitalsThirstBarFill;
 #[derive(Component)]
 pub struct VitalsStatusText;
 
+/// Full-screen edge vignette node displaying frost (hypothermia) or amber haze (heatstroke).
+#[derive(Component)]
+pub struct ThermalVignetteNode;
+
 pub fn setup_hotbar_ui(mut commands: Commands) {
+    // ❄️🔥 體溫臨界視覺邊緣（失溫冰霜藍框／中暑熱浪橘框），FocusPolicy::Pass 絕不擋滑鼠事件
+    commands.spawn((
+        NodeBundle {
+            style: Style {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                position_type: PositionType::Absolute,
+                border: UiRect::all(Val::Px(28.0)),
+                ..default()
+            },
+            background_color: BackgroundColor(Color::NONE),
+            border_color: BorderColor(Color::NONE),
+            focus_policy: bevy::ui::FocusPolicy::Pass,
+            z_index: ZIndex::Global(30),
+            ..default()
+        },
+        ThermalVignetteNode,
+        HotbarUi,
+    ));
+
     commands.spawn((
         NodeBundle {
             style: Style {
@@ -1107,6 +1185,7 @@ pub fn update_vitals_hud(
     mut q_sta: Query<&mut Style, (With<VitalsStaminaBarFill>, Without<VitalsHealthBarFill>, Without<VitalsThirstBarFill>)>,
     mut q_thirst: Query<&mut Style, (With<VitalsThirstBarFill>, Without<VitalsHealthBarFill>, Without<VitalsStaminaBarFill>)>,
     mut q_text: Query<&mut Text, With<VitalsStatusText>>,
+    mut q_vignette: Query<(&mut BorderColor, &mut BackgroundColor), With<ThermalVignetteNode>>,
 ) {
     let Ok(vitals) = q_vitals.get_single() else { return; };
 
@@ -1133,6 +1212,22 @@ pub fn update_vitals_hud(
     };
     for mut text in q_text.iter_mut() {
         text.sections[0].value = format!("{} | {}", temp_str, wet_str);
+    }
+
+    // ❄️🔥 失溫冰霜 / 中暑熱浪螢幕邊緣提示
+    for (mut border_col, mut bg_col) in q_vignette.iter_mut() {
+        if vitals.body_temperature < 35.5 {
+            let severity = ((35.5 - vitals.body_temperature) / 4.5).clamp(0.0, 1.0);
+            *border_col = BorderColor(Color::srgba(0.55, 0.85, 1.0, severity * 0.65));
+            *bg_col = BackgroundColor(Color::srgba(0.35, 0.65, 0.95, severity * 0.14));
+        } else if vitals.body_temperature > 38.0 {
+            let severity = ((vitals.body_temperature - 38.0) / 2.0).clamp(0.0, 1.0);
+            *border_col = BorderColor(Color::srgba(1.0, 0.45, 0.12, severity * 0.60));
+            *bg_col = BackgroundColor(Color::srgba(1.0, 0.35, 0.08, severity * 0.12));
+        } else {
+            *border_col = BorderColor(Color::NONE);
+            *bg_col = BackgroundColor(Color::NONE);
+        }
     }
 }
 

@@ -22,7 +22,7 @@ pub enum ToolType {
     Hoe,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SoundCategory {
     None,
     Grass,
@@ -86,7 +86,7 @@ pub struct BlockDefinition {
 }
 
 /// 全域 Static 數據驅動 Block 定義表 (0 鎖定開銷直尋)
-pub static BLOCK_DEFINITIONS: [BlockDefinition; 23] = [
+pub static BLOCK_DEFINITIONS: [BlockDefinition; 25] = [
     // 0: Air
     BlockDefinition {
         id: BlockType::Air,
@@ -455,6 +455,38 @@ pub static BLOCK_DEFINITIONS: [BlockDefinition; 23] = [
         is_torch: false,
         texture_mapping: BlockTextureMapping::Single(30),
     },
+    // 23: PitKiln (unlit straw-packed clay firing pit)
+    BlockDefinition {
+        id: BlockType::PitKiln,
+        name: "Pit Kiln",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 0,
+        hardness: 0.6,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::Shovel,
+        drop_table: DropTable::None,
+        sound_category: SoundCategory::Grass,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::TopBottomSide { top: 31, bottom: 34, side: 32 },
+    },
+    // 24: PitKilnLit (active glowing pit kiln emitting warmth & 14-level light)
+    BlockDefinition {
+        id: BlockType::PitKilnLit,
+        name: "Lit Pit Kiln",
+        is_solid: true,
+        is_opaque: true,
+        emitted_light: 14,
+        hardness: 0.8,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::Shovel,
+        drop_table: DropTable::None,
+        sound_category: SoundCategory::Stone,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::TopBottomSide { top: 33, bottom: 34, side: 34 },
+    },
 ];
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -497,6 +529,8 @@ mod tests {
             BlockType::SpruceLog,
             BlockType::SpruceLeaves,
             BlockType::Ice,
+            BlockType::PitKiln,
+            BlockType::PitKilnLit,
         ];
 
         for block in blocks {

@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use crate::phys::components::FluidSensor;
 use crate::world::WorldManager;
 use crate::world::{DayNightCycle, GameCalendar, WeatherState};
+use crate::world::microclimate::{evaluate_microclimate, MicroclimateSample, ShelterLevel};
 use crate::world::weather::{compute_weather_wetness_rate, effective_weather_at};
 use crate::item::{Inventory, ItemType};
 
@@ -69,7 +70,10 @@ pub fn compute_ambient_vitals_rates(
     is_sprinting: bool,
 ) -> (f32, f32) {
     let temp_delta = if near_heat {
-        0.5
+        0.55
+    } else if temp_c > 34.0 && wetness < 0.25 {
+        // Extreme summer desert heat slowly drives body temperature toward heatstroke (> 38.5°C)
+        ((temp_c - 34.0) * 0.015).min(0.14)
     } else if wetness > 0.25 || temp_c < 0.0 {
         let wet_chill = if wetness > 0.25 {
             0.08 + wetness * 0.16 + (1.0 - sky_factor) * 0.08
@@ -103,6 +107,7 @@ pub fn update_player_vitals_system(
     calendar: Res<GameCalendar>,
     weather: Res<WeatherState>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut micro_cache: Local<Option<(IVec3, f32, MicroclimateSample)>>,
     mut query: Query<(&Transform, &crate::player::Player, &FluidSensor, &Inventory, &mut PlayerVitals)>,
 ) {
     let dt = time.delta_seconds();
@@ -141,29 +146,45 @@ pub fn update_player_vitals_system(
         );
         let block_light = world.get_block_light_global(player_eye);
         let sky_light = world.get_sky_light_global(player_eye);
-        let exposed_to_sky = sky_light >= 13;
         let season_offset = calendar.temperature_offset_c(cycle.time);
         let climate = world.sample_climate_seasonal(player_eye, season_offset);
+
+        // Cache microclimate BFS (refreshes on voxel change or every 0.25s)
+        let now = time.elapsed_seconds();
+        let micro = match *micro_cache {
+            Some((cached_pos, cached_t, cached_sample))
+                if cached_pos == player_eye && (now - cached_t) < 0.25 =>
+            {
+                cached_sample
+            }
+            _ => {
+                let sample = evaluate_microclimate(&world, player_eye, climate.temp_c);
+                *micro_cache = Some((player_eye, now, sample));
+                sample
+            }
+        };
+
+        let exposed_to_sky = micro.shelter == ShelterLevel::Exposed && sky_light >= 13;
         let local_weather = effective_weather_at(weather.current, climate.temp_c, climate.rainfall);
         let rain_wet_rate = compute_weather_wetness_rate(local_weather, weather.intensity, exposed_to_sky);
-        let near_heat = block_light >= 9;
+        let near_heat = micro.heat_bonus_c >= 3.0 || block_light >= 9;
 
         if rain_wet_rate > 0.0 {
             vitals.wetness = (vitals.wetness + rain_wet_rate * dt).min(1.0);
         }
 
-        // 靠近溫暖火把 (方塊光 >= 9): 急速烘乾蒸發；乾燥炎熱沙漠加速風乾（淋雨時須避雨才能自然風乾）
+        // 靠近溫暖火源／土窯: 急速烘乾蒸發；乾燥炎熱環境加速風乾（淋雨時須避雨才能自然風乾）
         if near_heat {
             vitals.wetness = (vitals.wetness - 0.25 * dt).max(0.0);
         } else if !fluid.in_fluid && rain_wet_rate <= 0.0 {
-            let dry_rate = if climate.temp_c > 26.0 { 0.04 } else { 0.02 };
+            let dry_rate = if micro.effective_temp_c > 26.0 { 0.04 } else { 0.02 };
             vitals.wetness = (vitals.wetness - dry_rate * dt).max(0.0);
         }
 
-        // ── 3 & 4. 體溫與口渴度結算（連動四季、生態系溫差與天氣遮蔽） ──
+        // ── 3 & 4. 體溫與口渴度結算（連動四季、微氣候庇護所、熱源 BFS 與天氣） ──
         let eff_sky = weather.effective_sky_factor(cycle.sky_factor);
         let (temp_delta, thirst_rate) = compute_ambient_vitals_rates(
-            climate.temp_c,
+            micro.effective_temp_c,
             vitals.wetness,
             eff_sky,
             near_heat,
@@ -171,8 +192,13 @@ pub fn update_player_vitals_system(
         );
         if temp_delta < 0.0 {
             vitals.body_temperature = (vitals.body_temperature + temp_delta * dt).max(30.0);
+        } else if micro.effective_temp_c > 34.0 && !near_heat && vitals.wetness < 0.25 {
+            vitals.body_temperature = (vitals.body_temperature + temp_delta * dt).min(40.0);
         } else if vitals.body_temperature < 37.0 {
             vitals.body_temperature = (vitals.body_temperature + temp_delta * dt).min(37.0);
+        } else if vitals.body_temperature > 37.0 {
+            // Cool back down gently toward normal 37.0°C once out of extreme heat
+            vitals.body_temperature = (vitals.body_temperature - 0.12 * dt).max(37.0);
         }
         vitals.thirst = (vitals.thirst - thirst_rate * dt).max(0.0);
 
@@ -183,13 +209,19 @@ pub fn update_player_vitals_system(
             vitals.health = (vitals.health - frost_damage * dt).max(0.0);
         }
 
+        // (a2) 高溫中暑 (體溫高於 38.5°C)
+        if vitals.body_temperature > 38.5 {
+            let heat_damage = (vitals.body_temperature - 38.5) * 0.7;
+            vitals.health = (vitals.health - heat_damage * dt).max(0.0);
+        }
+
         // (b) 嚴重脫水 (口渴度為 0)
         if vitals.thirst <= 0.0 {
             vitals.health = (vitals.health - 2.0 * dt).max(0.0);
         }
 
         // (c) 飽腹溫暖時自然緩慢治癒
-        if vitals.body_temperature >= 36.5 && vitals.thirst >= 75.0 && vitals.stamina >= 70.0 && vitals.health < vitals.max_health {
+        if vitals.body_temperature >= 36.5 && vitals.body_temperature <= 37.8 && vitals.thirst >= 75.0 && vitals.stamina >= 70.0 && vitals.health < vitals.max_health {
             vitals.health = (vitals.health + 0.6 * dt).min(vitals.max_health);
         }
     }
