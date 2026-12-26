@@ -100,12 +100,16 @@ pub fn update_player_vitals_system(
     world: Res<WorldManager>,
     cycle: Res<DayNightCycle>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut query: Query<(&Transform, &FluidSensor, &Inventory, &mut PlayerVitals)>,
+    mut query: Query<(&Transform, &crate::player::Player, &FluidSensor, &Inventory, &mut PlayerVitals)>,
 ) {
     let dt = time.delta_seconds();
     if dt < 0.0001 { return; }
 
-    for (transform, fluid, inventory, mut vitals) in query.iter_mut() {
+    for (transform, player, fluid, inventory, mut vitals) in query.iter_mut() {
+        // 旁觀者飛行模式豁免生理失溫、口渴與體力消耗
+        if player.is_spectator {
+            continue;
+        }
         let is_sprinting = keys.pressed(KeyCode::ShiftLeft);
         let is_moving = keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::KeyD);
         let encumbrance = calculate_inventory_encumbrance(inventory);

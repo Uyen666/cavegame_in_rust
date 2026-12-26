@@ -10,12 +10,13 @@ pub struct EnvironmentUniform {
     pub sky_factor: f32,
     pub fog_start: f32,
     pub fog_end: f32,
-    pub _pad0: f32,
+    pub curvature_radius: f32,
     pub _pad1: f32,
     pub _pad2: f32,
     pub fog_color: Vec4,
     pub camera_pos: Vec4,
     pub mining_data: Vec4, // (x, y, z, progress)
+    pub sun_dir: Vec4,     // (dir.x, dir.y, dir.z, sun_elevation_factor)
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]

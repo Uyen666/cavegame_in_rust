@@ -297,10 +297,12 @@ impl<N: NoiseModule> TerrainGenerator<N> {
 
         // 頂層暴露在空氣中
         let is_surface = density_above <= 0.0;
+        let rockline_y = biome::alpine_rockline_y(gx, gz);
+        let snow_cap_y = biome::alpine_snow_cap_y(gx, gz);
         if is_surface {
-            // 🏔️ 超高海拔峰頂帶 (Y > 520)：低於雪線覆蓋積雪，否則風化裸露花崗岩
-            if gy > 520 {
-                if climate.temp_c < SNOWLINE_TEMP_C && (gy > 560 || climate.temp_c < -3.0) {
+            // 🏔️ 超高海拔峰頂帶（自然噪聲起伏岩線／雪線，消滅筆直水平切線）
+            if gy > rockline_y {
+                if climate.temp_c < SNOWLINE_TEMP_C && (gy > snow_cap_y || climate.temp_c < -3.0) {
                     return BlockType::Snow;
                 }
                 return BlockType::Stone;

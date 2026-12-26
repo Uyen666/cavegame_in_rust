@@ -33,6 +33,7 @@ pub struct EngineConfig {
     pub render_distance: u32,    // 渲染半徑 (8)
     pub max_mesh_uploads_per_frame: usize, // 每影格最大 GPU 上傳區塊數 (推薦預設 2 或 3)
     pub smooth_lighting: bool,   // 平滑光照開關
+    pub world_curvature_radius: f32, // 世界曲率虛擬星球半徑 (公尺；0.0 代表關閉曲率)
     pub physics: PhysicsConfig,  // 動態物理參數註冊表
 }
 
@@ -45,6 +46,7 @@ impl Default for EngineConfig {
             render_distance: 10,    // 🚀 核心體素視野半徑：10 區塊 (320 米)，兼顧近景壯麗自然景觀與 200+ FPS 極速效能！320m~1,800m 由 Distant Horizons LOD 地平線接管！
             max_mesh_uploads_per_frame: 16,
             smooth_lighting: true,
+            world_curvature_radius: 24000.0, // 🌍 24km 虛擬星球曲率：近景 320m 僅降 2.1m，6km 遠景呈現自然地平線弧度
             physics: PhysicsConfig::default(),
         }
     }

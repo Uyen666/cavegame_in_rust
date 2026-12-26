@@ -1,4 +1,5 @@
-#import bevy_pbr::mesh_functions::{get_world_from_local, mesh_position_local_to_clip}
+#import bevy_pbr::mesh_functions::get_world_from_local
+#import bevy_pbr::view_transformations::position_world_to_clip
 #import bevy_pbr::mesh_view_bindings as view_bindings
 
 struct VertexInput {
@@ -27,12 +28,13 @@ struct EnvironmentUniform {
     sky_factor: f32,
     fog_start: f32,
     fog_end: f32,
-    _pad0: f32,
+    curvature_radius: f32,
     _pad1: f32,
     _pad2: f32,
     fog_color: vec4<f32>,
     camera_pos: vec4<f32>,
     mining_data: vec4<f32>,
+    sun_dir: vec4<f32>,
 };
 @group(2) @binding(2) var<uniform> env: EnvironmentUniform;
 
@@ -144,13 +146,11 @@ fn vertex(
             
             let flow = input.flow_vector;
             if flow.x != 0.0 || flow.y != 0.0 {
-                // 牆面火把：底座抬高至 0.2，向牆面靠攏，頭部向外傾斜
                 dy += 0.2;
-                // 推送 0.45 以將底部強制推入牆體 0.1 單位 (0.5 + 0.45 + 0.125 = 1.075)
                 dx += flow.x * 0.45;
                 dz += flow.y * 0.45;
-                if dy > 0.5 { // 如果是頂部頂點 (0.625 + 0.2 = 0.825)
-                    dx -= flow.x * 0.25; // 遠離牆面 (向外傾斜)
+                if dy > 0.5 {
+                    dx -= flow.x * 0.25;
                     dz -= flow.y * 0.25;
                 }
             }
@@ -168,7 +168,6 @@ fn vertex(
     let model = get_world_from_local(input.instance_index);
 
     // 🌲 蓄力劈砍缺口 (Chop Notches in Shader)
-    // 當玩家蓄力砍伐原木時，根據 mining_progress 在面朝玩家的一側頂點即時凹陷形成 V 型切口
     var adjusted_local = final_pos;
     if env.is_fluid == 0u && env.mining_data.w > 0.0 {
         let chunk_world_base = model[3].xyz;
@@ -187,12 +186,19 @@ fn vertex(
         }
     }
 
-    out.world_position = model * vec4<f32>(adjusted_local, 1.0);
+    let world_pos = model * vec4<f32>(adjusted_local, 1.0);
+
+    // 🌍 世界曲率同步 (與 lod.wgsl 共用公式，確保近遠景交界無階差)
+    var curved_pos = world_pos.xyz;
+    if env.curvature_radius > 1.0 {
+        let d_vec = world_pos.xz - view_bindings::view.world_position.xz;
+        let dist_sq = dot(d_vec, d_vec);
+        curved_pos.y -= dist_sq / (2.0 * env.curvature_radius);
+    }
+
+    out.world_position = world_pos;
     out.world_normal = (model * vec4<f32>(normal, 0.0)).xyz;
-    out.clip_position = mesh_position_local_to_clip(
-        model,
-        vec4<f32>(adjusted_local, 1.0)
-    );
+    out.clip_position = position_world_to_clip(curved_pos);
     out.uv = uv;
     out.texture_index = tex_id;
     out.sky_light = f32(sky_light_int);
@@ -222,69 +228,114 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
 #else
 @fragment
 fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
+    let cam_pos = view_bindings::view.world_position;
+    let n = normalize(in.world_normal);
+    let sun_d = normalize(env.sun_dir.xyz);
+    let sun_vis = smoothstep(-0.06, 0.16, env.sun_dir.y);
+    let sunset = clamp(1.0 - abs(env.sun_dir.y - 0.12) / 0.28, 0.0, 1.0) * smoothstep(-0.08, 0.06, env.sun_dir.y);
+    let warm_sun = mix(vec3<f32>(1.08, 1.02, 0.92), vec3<f32>(1.28, 0.68, 0.36), sunset);
+    let cool_sky = mix(vec3<f32>(0.68, 0.80, 1.00), vec3<f32>(0.76, 0.66, 0.80), sunset);
+
     var animated_uv = in.uv;
     if env.is_fluid == 1u && in.texture_index == 4u {
         var world_uv = in.uv;
-        let abs_n = abs(in.world_normal);
+        let abs_n = abs(n);
         if abs_n.y > 0.5 {
-            world_uv = fract(in.world_position.xz);
+            world_uv = in.world_position.xz;
         } else if abs_n.x > 0.5 {
-            world_uv = fract(vec2<f32>(in.world_position.z, -in.world_position.y));
+            world_uv = vec2<f32>(in.world_position.z, -in.world_position.y);
         } else {
-            world_uv = fract(vec2<f32>(in.world_position.x, -in.world_position.y));
+            world_uv = vec2<f32>(in.world_position.x, -in.world_position.y);
         }
-        animated_uv = fract(world_uv + view_bindings::globals.time * env.fluid_scroll_speed * in.flow_vector);
+        animated_uv = world_uv + view_bindings::globals.time * env.fluid_scroll_speed * in.flow_vector;
     }
 
     let tex_color = textureSample(array_texture, array_sampler, animated_uv, in.texture_index);
     if env.is_fluid == 0u && tex_color.a < 0.1 {
         discard;
     }
-    let final_light = max(in.sky_light * env.sky_factor, in.block_light);
+
+    let eff_sky = in.sky_light * env.sky_factor;
+    let final_light = max(eff_sky, in.block_light);
     let light_ratio = final_light / 15.0;
-    // 平滑感官光照衰減曲線 (Smooth Perceptual Lighting Falloff)：
-    // 解決純二次方 (x^2) 在相鄰光階間過於陡峭造成的光圈斷層，
-    // 同時在 final_light == 0.0 時嚴格保持 0.0 (絕對漆黑無光)。
     let shadow_intensity = select(0.0, light_ratio * (0.25 + 0.75 * light_ratio), light_ratio > 0.0);
-    
-    var final_rgb = tex_color.rgb * shadow_intensity;
-    var final_alpha = tex_color.a; 
+
+    var albedo = tex_color.rgb;
+    var final_alpha = tex_color.a;
+    var final_rgb = vec3<f32>(0.0);
 
     if env.is_fluid == 1u && in.texture_index == 4u {
-        let water_tint = vec4<f32>(0.15, 0.35, 0.75, 0.55);
-        final_rgb = final_rgb * water_tint.rgb;
-        final_alpha = water_tint.a;
-    } else if env.is_fluid == 0u {
-        if in.texture_index == 2u || in.texture_index == 7u {
-            // Grass top and Oak leaves
-            let foliage_tint = vec3<f32>(0.45, 0.75, 0.35); // Natural lush green
-            final_rgb = final_rgb * foliage_tint;
-        } else if in.texture_index == 29u {
-            // Spruce leaves deeper boreal conifer green
-            let spruce_tint = vec3<f32>(0.28, 0.48, 0.32);
-            final_rgb = final_rgb * spruce_tint;
-        } else if in.texture_index == 12u {
-            // Glass slight blue/cyan tint for better visibility
-            let glass_tint = vec3<f32>(0.8, 0.9, 1.0);
-            final_rgb = final_rgb * glass_tint;
-        }
-    }
-    
-    // 🚀 遠景迷霧平滑插值 (Distance Fog Falloff)
-    // 使用當前 View 相機的真實世界坐標 (view_bindings::view.world_position) 計算幾何距離，
-    // 徹底消除 UI 離屏 3D 預覽攝影棚因距離主玩家世界坐標過遠而被誤染為 100% 天空迷霧的致命破綻！
-    let cam_pos = view_bindings::view.world_position;
-    let dist = length(in.world_position.xyz - cam_pos);
-    let fog_range = max(env.fog_end - env.fog_start, 1.0);
-    let fog_factor = clamp((dist - env.fog_start) / fog_range, 0.0, 1.0);
+        // 🌊 次世代有機水體：3 層非正交旋轉浪湧波紋 + 距離柔化（杜絕高空條紋）+ 菲涅爾倒影 + 太陽高光
+        let t = view_bindings::globals.time;
+        let p = in.world_position.xz;
+        let dist_w = length(in.world_position.xyz - cam_pos);
+        let wave_fade = 1.0 - clamp((dist_w - 80.0) / 500.0, 0.0, 0.82);
 
-    // 🌌 洞穴深淵感知 (Cave Abyss Absorption)：
-    // 僅在地底深處且無陽光的封閉空間 (Y < 256.0 且 sky_light 缺失)，遠景迷霧才向深邃黑色過渡；
-    // 高空與開闊陸地 (Y >= 256.0) 的大氣迷霧永遠保持純淨壯闊的天空散射色，根絕遠山明暗不一雜斑！
+        let w1 = sin(dot(p, vec2<f32>(0.21, 0.09)) + t * 1.15);
+        let w2 = sin(dot(p, vec2<f32>(-0.14, 0.31)) - t * 1.45);
+        let w3 = sin(dot(p, vec2<f32>(0.47, -0.39)) + t * 1.95) * 0.45;
+        let wx = (w1 * 0.21 - w2 * 0.14 + w3 * 0.47) * 0.055 * wave_fade;
+        let wz = (w1 * 0.09 + w2 * 0.31 - w3 * 0.39) * 0.055 * wave_fade;
+        let wave_n = normalize(vec3<f32>(wx, 1.0, wz));
+
+        let view_to_cam = normalize(cam_pos - in.world_position.xyz);
+        let ndotv = max(dot(wave_n, view_to_cam), 0.0);
+        let fresnel = clamp(0.06 + 0.78 * pow(1.0 - ndotv, 4.0), 0.0, 0.86);
+
+        let water_base = tex_color.rgb * vec3<f32>(0.14, 0.36, 0.72) * shadow_intensity;
+        let sky_refl = env.fog_color.rgb * (0.95 + 0.25 * sun_vis);
+
+        let half_v = normalize(sun_d + view_to_cam);
+        let spec = pow(max(dot(wave_n, half_v), 0.0), 96.0) * sun_vis * shadow_intensity * 1.4;
+
+        final_rgb = mix(water_base, sky_refl, fresnel) + warm_sun * spec;
+        final_alpha = clamp(mix(0.54, 0.92, fresnel * 0.85), 0.48, 0.96);
+    } else {
+        if in.texture_index == 2u || in.texture_index == 7u {
+            albedo = albedo * vec3<f32>(0.45, 0.75, 0.35);
+        } else if in.texture_index == 29u {
+            albedo = albedo * vec3<f32>(0.28, 0.48, 0.32);
+        } else if in.texture_index == 12u {
+            albedo = albedo * vec3<f32>(0.8, 0.9, 1.0);
+        }
+
+        // ☀️ 方向暖陽光 + 冷藍半球天光 + 6 面經典立體明暗（與 lod.wgsl 100% 同步）
+        let face_bias = select(
+            select(0.84, 0.90, abs(n.z) > 0.5),
+            select(0.56, 1.0, n.y > 0.0),
+            abs(n.y) > 0.5
+        );
+        let n_dot_l = max(dot(n, sun_d), 0.0);
+        let outdoor_shade = warm_sun * (0.58 * n_dot_l * sun_vis) + cool_sky * (0.62 * face_bias);
+        let torch_shade = vec3<f32>(1.08, 0.92, 0.74) * (0.76 + 0.24 * face_bias);
+
+        // 室外天光主導時用方向暖陽光＋冷影，洞穴純火把處用暖火光，火把本體 (13u) 恆定滿亮
+        let sky_dom = clamp(eff_sky / max(final_light, 0.001), 0.0, 1.0);
+        let lit_tint = select(
+            mix(torch_shade, outdoor_shade, sky_dom),
+            vec3<f32>(1.0, 1.0, 1.0),
+            in.texture_index == 13u
+        );
+
+        final_rgb = albedo * shadow_intensity * lit_tint;
+    }
+
+    // 🚀 遠景大氣透視迷霧 + 向陽金色散射霞光 (Sun Haze)
+    let to_frag = in.world_position.xyz - cam_pos;
+    let dist = length(to_frag);
+    let view_dir = to_frag / max(dist, 0.0001);
+    let fog_range = max(env.fog_end - env.fog_start, 1.0);
+    let fog_t = clamp((dist - env.fog_start) / fog_range, 0.0, 1.0);
+    let fog_factor = pow(fog_t, 1.15);
+
+    let sun_haze = pow(max(dot(view_dir, sun_d), 0.0), 6.0) * sun_vis;
+    let scattered_fog = mix(env.fog_color.rgb, warm_sun * 0.92, sun_haze * (0.22 + 0.38 * sunset));
+
+    // 🌌 洞穴深淵感知：僅在海平面以下無天光封閉洞穴過渡為深邃黑霧
     let is_underground = clamp((256.0 - in.world_position.y) / 64.0, 0.0, 1.0);
-    let cave_darkness = (1.0 - clamp((in.sky_light * env.sky_factor) / 12.0, 0.0, 1.0)) * is_underground;
+    let cave_darkness = (1.0 - clamp(eff_sky / 12.0, 0.0, 1.0)) * is_underground;
     let dark_abyss_color = vec3<f32>(0.001, 0.002, 0.005);
-    let target_fog_color = mix(env.fog_color.rgb, dark_abyss_color, cave_darkness);
+    let target_fog_color = mix(scattered_fog, dark_abyss_color, cave_darkness);
 
     final_rgb = mix(final_rgb, target_fog_color, fog_factor);
     if env.is_fluid == 1u {

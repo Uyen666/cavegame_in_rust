@@ -1069,6 +1069,7 @@ fn update_fog_color(
     mut materials: ResMut<Assets<crate::render::material::VoxelMaterial>>,
     mut lod_materials: ResMut<Assets<crate::render::lod::LODMaterial>>,
     mut lod_water_materials: ResMut<Assets<crate::render::lod::LODWaterMaterial>>,
+    mut sky_materials: ResMut<Assets<crate::render::sky::SkyMaterial>>,
     q_player: Query<&Player>,
 ) {
     let Ok(cam_tf) = q_camera.get_single() else { return; };
@@ -1110,10 +1111,10 @@ fn update_fog_color(
     // 防禦：render_distance 不得為 0
     if config.render_distance == 0 { return; }
 
-    // 【遠平面剛性鎖死】：遠裁剪面提升至 2500 米，飽覽 2.0 公里 Distant Horizons 遠景與 1024 宏偉雪峰
+    // 【遠平面剛性鎖死】：遠裁剪面設為 6500 米，完整涵蓋 4.86 km 三環 LOD 與 5.5 km 程序化大氣天空穹頂
     if let Ok(mut proj) = q_proj.get_single_mut() {
         if let Projection::Perspective(ref mut persp) = *proj {
-            persp.far = 2500.0_f32.max(crate::utils::math::WORLD_MAX_Y as f32 * 1.5);
+            persp.far = 6500.0_f32.max(crate::render::lod::LOD_FOG_END + 1800.0);
         }
     }
 
@@ -1145,60 +1146,176 @@ fn update_fog_color(
         Vec4::ZERO
     };
 
+    // ☀️ 計算與晝夜時鐘嚴格同步的動態太陽方向向量（東昇西落＋微偏南傾角，全天提供立體山脈側光）
+    let sun_phase = (cycle.time - 6.0) / 24.0 * std::f32::consts::TAU;
+    let sun_vec = Vec3::new(sun_phase.cos() * 0.85, sun_phase.sin(), 0.38).normalize();
+    let sun_dir_uniform = Vec4::new(sun_vec.x, sun_vec.y, sun_vec.z, sun_vec.y);
+
     for (_, mat) in materials.iter_mut() {
         mat.env.fog_start = voxel_fog_start;
         mat.env.fog_end = voxel_fog_end;
+        mat.env.curvature_radius = config.world_curvature_radius;
         mat.env.fog_color = fog_col;
         mat.env.camera_pos = cam_pos;
         mat.env.mining_data = mining_data;
+        mat.env.sun_dir = sun_dir_uniform;
     }
 
-    // 🚀 【LOD 超遠景材質同步】：動態將近景體素剔除半徑、晝夜天空光強度與遠景大氣迷霧推播至 lod.wgsl (地表與水體雙管齊下)
-    // 實作精準 Dirty Check 避免每影格強制觸發 Bevy Asset 修改事件導致無謂的 GPU Uniform Buffer 重複配置與傳輸
-    let voxel_radius = (config.render_distance as f32 * 32.0) - 16.0;
-    let target_radius = if in_water { 0.0 } else { voxel_radius };
+    // 🌌 同步程序化大氣天空穹頂（太陽位置、地平線霧色與晝夜天光係數）
+    let mut dirty_sky_ids = Vec::new();
+    for (id, mat) in sky_materials.iter() {
+        if (mat.uniform.sun_dir - sun_dir_uniform).length_squared() > 0.00001
+            || (mat.uniform.fog_color - fog_col).length_squared() > 0.00001
+            || (mat.uniform.sky_factor - cycle.sky_factor).abs() > 0.0005
+        {
+            dirty_sky_ids.push(id);
+        }
+    }
+    for id in dirty_sky_ids {
+        if let Some(mat) = sky_materials.get_mut(id) {
+            mat.uniform.sun_dir = sun_dir_uniform;
+            mat.uniform.fog_color = fog_col;
+            mat.uniform.sky_factor = cycle.sky_factor;
+        }
+    }
 
-    let mut dirty_lod_id = None;
+    // 🚀 【四邊獨立已載入邊界追蹤 (Per-Edge Loaded Chunk Bounds)】：
+    // 檢測東西南北四條前緣是否已完成生成與網格化；正在背景加載的邊緣會自動回縮 1~N 區塊，
+    // 讓 Tier 0 LOD 無縫覆蓋加載中區塊，徹底消滅玩家移動／飛行時的空腔破洞！
+    let pcx = translation.x.div_euclid(32.0) as i32;
+    let pcz = translation.z.div_euclid(32.0) as i32;
+    let rd = config.render_distance as i32;
+    let sea_cy = crate::world::generator::SEA_LEVEL / 32;
+
+    let is_col_ready = |cx: i32, cz: i32| -> bool {
+        let Some(hmap) = world_manager.heightmap_cache.get(&IVec2::new(cx, cz)) else {
+            return false;
+        };
+        let surf_y = hmap[16 + 16 * 32];
+        let surf_cy = surf_y.div_euclid(32).clamp(0, crate::utils::math::WORLD_CHUNKS_Y - 1);
+        let surf_pos = IVec3::new(cx, surf_cy, cz);
+        if world_manager.loading_chunks.contains(&surf_pos)
+            || world_manager.dirty_chunks_for_meshing.contains(&surf_pos)
+        {
+            return false;
+        }
+        let sea_pos = IVec3::new(cx, sea_cy, cz);
+        if surf_y <= crate::world::generator::SEA_LEVEL
+            && (world_manager.loading_chunks.contains(&sea_pos)
+                || world_manager.dirty_chunks_for_meshing.contains(&sea_pos))
+        {
+            return false;
+        }
+        true
+    };
+
+    // 遞增擴張最大「100% 全部已就緒」矩形 [pcx-west_r ..= pcx+east_r] × [pcz-north_r ..= pcz+south_r]
+    // 任一側正在載入只會讓該側停在已就緒邊界，其餘三側依然完整推進，絕不產生空腔亦不互擋！
+    let mut west_r = 0;
+    let mut east_r = 0;
+    let mut north_r = 0;
+    let mut south_r = 0;
+    if is_col_ready(pcx, pcz) {
+        for _ in 0..rd {
+            let mut grew = false;
+            if west_r < rd && (-north_r..=south_r).all(|dz| is_col_ready(pcx - west_r - 1, pcz + dz)) {
+                west_r += 1;
+                grew = true;
+            }
+            if east_r < rd && (-north_r..=south_r).all(|dz| is_col_ready(pcx + east_r + 1, pcz + dz)) {
+                east_r += 1;
+                grew = true;
+            }
+            if north_r < rd && (-west_r..=east_r).all(|dx| is_col_ready(pcx + dx, pcz - north_r - 1)) {
+                north_r += 1;
+                grew = true;
+            }
+            if south_r < rd && (-west_r..=east_r).all(|dx| is_col_ready(pcx + dx, pcz + south_r + 1)) {
+                south_r += 1;
+                grew = true;
+            }
+            if !grew {
+                break;
+            }
+        }
+    }
+
+    let water_bounds = if in_water {
+        Vec4::ZERO
+    } else {
+        Vec4::new(
+            ((pcx - west_r) * 32) as f32,
+            ((pcx + east_r + 1) * 32) as f32,
+            ((pcz - north_r) * 32) as f32,
+            ((pcz + south_r + 1) * 32) as f32,
+        )
+    };
+    // 不透明地形微內縮 4m 確保 0 縫隙（半透明水體嚴格 0 重疊防雙重混色）
+    let terrain_bounds = if in_water {
+        Vec4::ZERO
+    } else {
+        Vec4::new(
+            water_bounds.x + 4.0,
+            water_bounds.y - 4.0,
+            water_bounds.z + 4.0,
+            water_bounds.w - 4.0,
+        )
+    };
+    let target_curve = config.world_curvature_radius;
+
+    let mut dirty_lod_ids = Vec::new();
     for (id, mat) in lod_materials.iter() {
-        if (mat.env.near_voxel_radius - target_radius).abs() > 0.001
+        let bounds_dirty = mat.tier == 0 && (mat.env.inner_bounds - terrain_bounds).length_squared() > 0.01;
+        if bounds_dirty
             || (mat.env.fog_start - cam_fog_start).abs() > 0.001
             || (mat.env.fog_end - cam_fog_end).abs() > 0.001
             || (mat.env.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.env.curvature_radius - target_curve).abs() > 0.1
             || (mat.env.fog_color - fog_col).length_squared() > 0.00001
+            || (mat.env.sun_dir - sun_dir_uniform).length_squared() > 0.00001
         {
-            dirty_lod_id = Some(id);
-            break;
+            dirty_lod_ids.push(id);
         }
     }
-    if let Some(id) = dirty_lod_id {
+    for id in dirty_lod_ids {
         if let Some(mat) = lod_materials.get_mut(id) {
-            mat.env.near_voxel_radius = target_radius;
+            if mat.tier == 0 {
+                mat.env.inner_bounds = terrain_bounds;
+            }
             mat.env.fog_start = cam_fog_start;
             mat.env.fog_end = cam_fog_end;
             mat.env.sky_factor = cycle.sky_factor;
+            mat.env.curvature_radius = target_curve;
             mat.env.fog_color = fog_col;
+            mat.env.sun_dir = sun_dir_uniform;
         }
     }
 
-    let mut dirty_water_id = None;
+    let mut dirty_water_ids = Vec::new();
     for (id, mat) in lod_water_materials.iter() {
-        if (mat.env.near_voxel_radius - target_radius).abs() > 0.001
+        let bounds_dirty = mat.tier == 0 && (mat.env.inner_bounds - water_bounds).length_squared() > 0.01;
+        if bounds_dirty
             || (mat.env.fog_start - cam_fog_start).abs() > 0.001
             || (mat.env.fog_end - cam_fog_end).abs() > 0.001
             || (mat.env.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.env.curvature_radius - target_curve).abs() > 0.1
             || (mat.env.fog_color - fog_col).length_squared() > 0.00001
+            || (mat.env.sun_dir - sun_dir_uniform).length_squared() > 0.00001
         {
-            dirty_water_id = Some(id);
-            break;
+            dirty_water_ids.push(id);
         }
     }
-    if let Some(id) = dirty_water_id {
+    for id in dirty_water_ids {
         if let Some(mat) = lod_water_materials.get_mut(id) {
-            mat.env.near_voxel_radius = target_radius;
+            if mat.tier == 0 {
+                mat.env.inner_bounds = water_bounds;
+            }
             mat.env.fog_start = cam_fog_start;
             mat.env.fog_end = cam_fog_end;
             mat.env.sky_factor = cycle.sky_factor;
+            mat.env.curvature_radius = target_curve;
             mat.env.fog_color = fog_col;
+            mat.env.sun_dir = sun_dir_uniform;
         }
     }
 }

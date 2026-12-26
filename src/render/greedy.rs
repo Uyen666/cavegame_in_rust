@@ -197,6 +197,19 @@ impl ChunkMeshInputData {
         if let Some(buf) = &self.fluids[idx] {
             let i = crate::utils::math::voxel_pos_to_index(lp.x as usize, lp.y as usize, lp.z as usize);
             buf[i]
+        } else if self.blocks[idx].is_none() && gp.y <= crate::world::generator::SEA_LEVEL {
+            // 🌊 邊界防禦：鄰接區塊尚未載入時，若低於海平面且高於數學海床，隱含視為連續海洋水源，
+            // 徹底消滅載入正方形邊緣憑空長出的一圈「垂直藍色假水牆」！
+            if let Some(ref heights) = self.surface_heights {
+                let lx = (gp.x - (self.chunk_pos.x * 32)).clamp(-1, 32);
+                let lz = (gp.z - (self.chunk_pos.z * 32)).clamp(-1, 32);
+                let h_idx = ((lz + 1) * 34 + (lx + 1)) as usize;
+                let surface_y = heights[h_idx];
+                if gp.y > surface_y {
+                    return 8 | 0x80;
+                }
+            }
+            0
         } else {
             0
         }

@@ -141,6 +141,25 @@ pub fn sample_climate<N: NoiseModule>(noise: &N, gx: i32, gy: i32, gz: i32) -> C
     }
 }
 
+/// Computes a smooth, organically undulating alpine rockline altitude (`~492..=548`) at `(gx, gz)`.
+///
+/// Shared between near-range voxel generation (`generator.rs`) and stepped LOD (`lod.rs`)
+/// to eliminate ruler-straight horizontal biome/stone bands across mountain ranges.
+#[inline]
+pub fn alpine_rockline_y(gx: i32, gz: i32) -> i32 {
+    let x = gx as f32;
+    let z = gz as f32;
+    let wave1 = (x * 0.011 + z * 0.007).sin() * 18.0;
+    let wave2 = (x * 0.029 - z * 0.023).cos() * 10.0;
+    520 + (wave1 + wave2) as i32
+}
+
+/// Computes a smooth alpine snow-cap altitude (`~532..=588`) at `(gx, gz)`.
+#[inline]
+pub fn alpine_snow_cap_y(gx: i32, gz: i32) -> i32 {
+    alpine_rockline_y(gx, gz) + 40
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

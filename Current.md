@@ -20,10 +20,11 @@ src/
 ├── render/         (核心渲染管線模組)
 │   ├── mod.rs      (渲染器入口與自訂材質掛載、環境光配置)
 │   ├── greedy.rs   (工業級 AO 輔助型雙線性梯度貪婪網格生成演算法與 GPU 封裝)
-│   ├── lod.rs      (Voxy 風格微體素階梯 LOD 地平線系統、半透明遠洋水體與大氣迷霧全域同步)
+│   ├── lod.rs      (3 層級 4m/8m/16m Clipmap 微體素階梯 LOD、真實貼圖、水深吸光與世界曲率地平線)
 │   ├── material.rs (流體雙面渲染與網格材質流水線管線配置)
 │   ├── particles.rs(輕量化 3D 體素碎屑與火花粒子系統)
-│   ├── texture_array.rs (Texture2DArray 生成與管理，打包所有方塊貼圖)
+│   ├── sky.rs      (程序化大氣天空穹頂：Rayleigh 漸層、太陽圓盤／Mie 霞光、漂移雲層與夜間星空)
+│   ├── texture_array.rs (5 層線性 Mipmap Texture2DArray 生成與管理，打包 30 層方塊與物品貼圖)
 │   └── textures.rs (材質載入器與資產管理)
 ├── ui/             (使用者介面模組)
 │   ├── mod.rs      (UI 系統入口)
@@ -452,3 +453,18 @@ src/
   - **單一真理雙軸氣候模組 (`src/world/biome.rs`)**：實裝 `sample_climate` 與 `classify_biome`，以獨立域偏移噪聲計算海平面溫度與降水量，結合海拔直減率（`0.075 °C/格`）劃分 `Desert`、`Plains`、`TemperateForest`、`Swamp`、`SnowyTaiga` 五大群系；`WorldManager` 內建 `Arc<TerrainNoise>` 快取提供零分配即時查詢。
   - **地形地層、河岸生黏土與雲杉針葉林 (`src/world/generator.rs`)**：水岸與沼澤沉積 4×4 自然斑塊 `Clay` 與 `Mud`；沙漠表層為 `Sand`、深層 3–4 格為 `Sandstone` 阻斷無限滑坡；寒帶與高山雪線以上覆蓋 `Snow`，並生成圓錐形層疊樹冠雲杉（`SpruceLog` + `SpruceLeaves`）；`tree.rs` 與 `collapse.rs` 全面支援 `SpruceLog` 倒木物理與礦坑支護。
   - **2.0km LOD 同步與生理／F3 整合 (`lod.rs`, `vitals.rs`, `debug.rs`)**：LOD 微體素階梯共用 `sample_climate` 同步著色與樹冠密度，消除 320m 交界色塊斷層；`PlayerVitals` 接入環境溫差（零下失溫需火把取暖、高溫沙漠加速口渴與風乾），F3 Debug HUD 顯示即時群系、環境氣溫與降水率；全專案 78 項單元測試 100% 通過。
+
+- **12/26 三層級 Clipmap LOD（4.86km 地平線）、大氣光影天空穹頂、有機水體與 5 層 Mipmap 全面升級**:
+  - **三環多解析度 Clipmap 與無空腔邊界同步 (`src/render/lod.rs`, `src/player/mod.rs`)**：
+    - 升級為 `4m / 8m / 16m` 三層同心環——Tier 0（`128m` Region，覆蓋動態已載入框至 `768m`）、Tier 1（`256m` Region，`768m..1,920m`）、Tier 2（`512m` Region，`1,920m..4,864m`）；相機遠裁切面設為 `6,500m`，大氣迷霧延展至 `4,600m`。
+    - **四邊獨立已載入邊界追蹤 (`inner_bounds`)**：每幀由內向外擴張 100% 完成載入與網格化的最大矩形；移動／飛行時哪一側仍在背景生成，該側 LOD 自動留守覆蓋，徹底根除加載空腔破洞。
+    - **環間 1px 天空縫根治**：Tier 1/2 不透明地形向內重疊 12m／24m 並給予微幅深度退讓（`-0.45m` / `-0.95m`），杜絕 `r=768m` / `1,920m` 處漏出天空的白色虛線。
+    - **山壁結構與雪線優化**：陡坡禁止生成樹冠柱並對大落差側壁改貼岩土，徹底消滅山腰「綠葉長柱」；`biome::alpine_rockline_y` 與 `alpine_snow_cap_y` 加入平滑 2D 起伏（`±28m`），消除筆直水平刀切線。
+  - **次世代光影、水體與程序化大氣天空穹頂 (`voxel.wgsl`, `lod.wgsl`, `sky.rs`, `sky.wgsl`)**：
+    - **動態太陽方向光與冷暖明暗**：`sun_dir` 與 `DayNightCycle` 即時同步，於 `voxel.wgsl` 與 `lod.wgsl` 統一套用暖陽光方向漫反射＋冷藍半球天光＋6 面立體階差＋向陽金色霧散射（Sun Haze）。
+    - **水體無縫化與菲涅爾波紋**：LOD 水面修正對齊 `SEA_LEVEL + 1.0` (`257.0`)、`greedy.rs` 補齊未載入海洋邊界隱含水源消滅垂直假水牆、半透明水面歸零 `seam_overlap` 杜絕雙重 Alpha 格紋；兩支著色器共用 3 層非正交旋轉有機浪湧、菲涅爾天空倒影與太陽水面高光。
+    - **程序化大氣天空穹頂 (`src/render/sky.rs`, `assets/shaders/sky.wgsl`)**：5,500m 內翻天空球實作 Rayleigh 垂直漸層、太陽圓盤／Mie 霞光、漂移程序化雲層與夜間閃爍星空，地平線與大氣迷霧無縫錨定。
+    - **世界曲率投影 (`config.rs`, `voxel.wgsl`, `lod.wgsl`)**：`world_curvature_radius`（預設 `24,000m`）於頂點階段統一套用 `y -= dist_sq / (2 * R)`（僅作用於 `clip_position`，保留未彎曲 `world_position` 防 UV 滑動），並為 LOD 掛載 `-900m..1024m` 擴張 `Aabb` 防視錐誤裁。
+  - **5 層線性 Mipmap 紋理陣列與旁觀者豁免 (`texture_array.rs`, `vitals.rs`)**：
+    - `Texture2DArray` 實作 CPU 端線性空間 Alpha 加權 5 層 Mipmap（`16→8→4→2→1`），搭配 `Nearest` 放大＋三線性 `Linear` 縮小／Mipmap 過濾（`anisotropy_clamp = 1` 符合 `wgpu` 規範），近景銳利且根除中遠景草山混疊雜訊。
+    - `update_player_vitals_system` 針對旁觀者模式豁免失溫／口渴扣血；全專案 `cargo check` 0 警告、`cargo test` 79/79 通過。
