@@ -129,6 +129,7 @@ pub const PREVIEW_BLOCKS: &[BlockType] = &[
     BlockType::Sandstone,
     BlockType::SpruceLog,
     BlockType::SpruceLeaves,
+    BlockType::Ice,
 ];
 
 #[derive(Resource, Default)]
@@ -139,15 +140,24 @@ pub struct Block3dPreviewRegistry {
 #[derive(Resource)]
 pub struct Ui3dPreviewImages(pub Vec<Handle<Image>>);
 
+/// Tracks the asynchronous load state of `shaders/voxel.wgsl` so UI offscreen preview cameras
+/// never go to sleep before the voxel pipeline has finished compiling and drawing.
+#[derive(Resource)]
+pub struct VoxelPreviewShaderHandle(pub Handle<Shader>);
+
 pub fn setup_ui_3d_preview(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    asset_server: Res<AssetServer>,
     textures: Res<crate::render::textures::GameTextures>,
 ) {
     use bevy::render::render_resource::{Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages};
     use bevy::render::camera::RenderTarget;
-    use bevy::render::view::RenderLayers;
+    use bevy::render::view::{NoFrustumCulling, RenderLayers};
+
+    commands.insert_resource(VoxelPreviewShaderHandle(asset_server.load("shaders/voxel.wgsl")));
+    let preview_mat = textures.ui_preview_material.clone();
 
     let layer = RenderLayers::layer(1);
     let mut image_handles = Vec::new();
@@ -191,7 +201,7 @@ pub fn setup_ui_3d_preview(
                 transform: Transform::from_xyz(1.8 + offset_x, 1.8, 1.8).looking_at(Vec3::new(0.5 + offset_x, 0.5, 0.5), Vec3::Y),
                 ..default()
             },
-            HotbarPreviewCamera { slot_index: i, needs_render: 3 },
+            HotbarPreviewCamera { slot_index: i, needs_render: 15 },
             layer.clone(),
         ));
 
@@ -199,11 +209,12 @@ pub fn setup_ui_3d_preview(
         commands.spawn((
             MaterialMeshBundle {
                 mesh: meshes.add(crate::render::greedy::build_single_voxel_mesh(BlockType::Air)),
-                material: textures.material.clone(),
+                material: preview_mat.clone(),
                 transform: Transform::from_xyz(offset_x, 0.0, 0.0),
                 ..default()
             },
             UiPreviewMesh { slot_index: i, current_block: BlockType::Air },
+            NoFrustumCulling,
             layer.clone(),
         ));
     }
@@ -247,17 +258,18 @@ pub fn setup_ui_3d_preview(
                 transform: Transform::from_xyz(1.8 + offset_x, 1.8, 1.8).looking_at(Vec3::new(0.5 + offset_x, 0.5, 0.5), Vec3::Y),
                 ..default()
             },
-            StaticBlockPreviewCamera { frames_remaining: 3 },
+            StaticBlockPreviewCamera { frames_remaining: 15 },
             layer.clone(),
         ));
 
         commands.spawn((
             MaterialMeshBundle {
                 mesh: meshes.add(crate::render::greedy::build_single_voxel_mesh(block)),
-                material: textures.material.clone(),
+                material: preview_mat.clone(),
                 transform: Transform::from_xyz(offset_x, 0.0, 0.0),
                 ..default()
             },
+            NoFrustumCulling,
             layer.clone(),
         ));
     }
@@ -730,7 +742,7 @@ pub fn setup_hotbar_ui(mut commands: Commands) {
                 // Status Text
                 vitals_ui.spawn((
                     TextBundle::from_section(
-                        "37.0°C | Dry",
+                        "37.0 C | Dry",
                         TextStyle {
                             font_size: 11.0,
                             color: Color::srgb(0.85, 0.85, 0.85),
@@ -913,12 +925,12 @@ pub fn update_hotbar_ui(
             preview_mesh.current_block = target_block;
             *mesh_handle = meshes.add(crate::render::greedy::build_single_voxel_mesh(target_block));
 
-            // 🚀 變更驅動：僅在方塊變更時喚醒對應相機 2 幀，其餘時間完全休眠
+            // 🚀 變更驅動：僅在方塊變更時喚醒對應相機渲染（保留啟動階段較長暖機視窗，避免與 Shader 編譯競態）
             for (mut cam, mut hotbar_cam) in q_hotbar_cam.iter_mut() {
                 if hotbar_cam.slot_index == slot_idx {
                     if show_mesh {
                         cam.is_active = true;
-                        hotbar_cam.needs_render = 2;
+                        hotbar_cam.needs_render = hotbar_cam.needs_render.max(6);
                     } else {
                         cam.is_active = false;
                         hotbar_cam.needs_render = 0;
@@ -1053,15 +1065,25 @@ pub fn cleanup_hotbar_ui(
 }
 
 /// 🚀 UI 離屏相機休眠調度系統 (UI Offscreen Camera Sleep Manager)：
-/// 1. 靜態方塊 3D 預覽相機：在啟動後連續渲染 3 幀填滿紋理緩衝區後，剛性設為 `is_active = false` 徹底休眠！
-/// 2. Hotbar 9 格預覽相機：僅在方塊類型發生實質變更時被喚醒 2 幀，其餘時間完全休眠。
-/// 直接省去每秒數千次無謂的 3D 相機 Extractions、Queue 與 Render Passes！
+/// 1. 嚴格等待 `shaders/voxel.wgsl` 非同步載入完成後才開始倒數休眠，徹底根除冷啟動時管線尚未編譯完相機便永久休眠造成圖示全黑／空白的競態！
+/// 2. 靜態方塊 3D 預覽相機渲染 15 幀確保緩衝區就緒後休眠；Hotbar 9 格僅在方塊變更時喚醒 6 幀。
 pub fn manage_ui_camera_sleep(
+    asset_server: Res<AssetServer>,
+    shader_handle: Option<Res<VoxelPreviewShaderHandle>>,
     mut q_static: Query<(&mut Camera, &mut StaticBlockPreviewCamera), Without<HotbarPreviewCamera>>,
     mut q_hotbar: Query<(&mut Camera, &mut HotbarPreviewCamera), Without<StaticBlockPreviewCamera>>,
 ) {
+    let shader_ready = shader_handle
+        .as_ref()
+        .map_or(true, |h| asset_server.is_loaded_with_dependencies(&h.0));
+
+    if !shader_ready {
+        return;
+    }
+
     for (mut camera, mut static_cam) in q_static.iter_mut() {
         if static_cam.frames_remaining > 0 {
+            camera.is_active = true;
             static_cam.frames_remaining -= 1;
             if static_cam.frames_remaining == 0 {
                 camera.is_active = false;
@@ -1103,7 +1125,7 @@ pub fn update_vitals_hud(
         style.width = Val::Percent(thirst_pct);
     }
 
-    let temp_str = format!("{:.1}°C", vitals.body_temperature);
+    let temp_str = format!("{:.1} C", vitals.body_temperature);
     let wet_str = if vitals.wetness > 0.05 {
         format!("{:.0}% Wet", vitals.wetness * 100.0)
     } else {

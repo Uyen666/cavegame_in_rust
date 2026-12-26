@@ -110,12 +110,28 @@ pub fn classify_biome(temp_c: f32, rainfall: f32) -> Biome {
     }
 }
 
-/// Samples deterministic dual-axis climate `(base_temp_c, temp_c, rainfall, biome)` at `(gx, gy, gz)`.
+/// Samples deterministic dual-axis climate `(base_temp_c, temp_c, rainfall, biome)` at `(gx, gy, gz)`
+/// using the annual baseline (`season_temp_offset_c = 0.0`).
 ///
-/// Uses domain-shifted 2D samples from the provided `NoiseModule` so both real `Fbm<Perlin>`
-/// worlds and deterministic `MockFlatNoise` unit tests share the exact same evaluation path.
+/// Terrain and static LOD generation call this so world geometry remains deterministic across seasons.
 #[inline]
 pub fn sample_climate<N: NoiseModule>(noise: &N, gx: i32, gy: i32, gz: i32) -> ClimateSample {
+    sample_climate_with_season(noise, gx, gy, gz, 0.0)
+}
+
+/// Samples dual-axis climate at `(gx, gy, gz)` with an added seasonal temperature offset (°C).
+///
+/// The static `biome` classification remains anchored to the annual baseline temperature so
+/// terrestrial ecosystems do not instantaneously mutate into deserts or taigas each season,
+/// while `temp_c` reflects live seasonal warmth/chill for physiology, weather, and ice phase changes.
+#[inline]
+pub fn sample_climate_with_season<N: NoiseModule>(
+    noise: &N,
+    gx: i32,
+    gy: i32,
+    gz: i32,
+    season_temp_offset_c: f32,
+) -> ClimateSample {
     let fx = gx as f64;
     let fz = gz as f64;
 
@@ -130,8 +146,9 @@ pub fn sample_climate<N: NoiseModule>(noise: &N, gx: i32, gy: i32, gz: i32) -> C
 
     // Apply elevation lapse rate only above sea level.
     let elevation_above_sea = (gy - SEA_LEVEL).max(0) as f32;
-    let temp_c = base_temp_c - elevation_above_sea * ELEVATION_LAPSE_RATE;
-    let biome = classify_biome(temp_c, rainfall);
+    let annual_temp_c = base_temp_c - elevation_above_sea * ELEVATION_LAPSE_RATE;
+    let biome = classify_biome(annual_temp_c, rainfall);
+    let temp_c = annual_temp_c + season_temp_offset_c;
 
     ClimateSample {
         base_temp_c,

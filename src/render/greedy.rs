@@ -8,12 +8,16 @@ use super::textures::GameTextures;
 
 // ── Custom Attribute ─────────────────────────────────────────────────────────
 
-// 將 x(6), y(6), z(6), face_id(3), tex_id(11) 壓縮進一個 u32 (總計 32 bits)
+// 將 x(6), y(6), z(6), face_id(3), fluid_y_offset(3), block_light(4), sky_light(4) 壓縮進一個 u32
 pub const ATTRIBUTE_PACKED_DATA: MeshVertexAttribute =
     MeshVertexAttribute::new("Vertex_Packed_Data", 99887, VertexFormat::Uint32);
 
 pub const ATTRIBUTE_FLOW_VECTOR: MeshVertexAttribute =
     MeshVertexAttribute::new("Mesh_Flow_Vector", 987654, VertexFormat::Float32x2);
+
+/// Dedicated 32-bit `Texture2DArray` layer attribute (removes the legacy 5-bit / 32-layer ceiling).
+pub const ATTRIBUTE_TEX_INDEX: MeshVertexAttribute =
+    MeshVertexAttribute::new("Vertex_Tex_Index", 987655, VertexFormat::Uint32);
 
 // ── Deterministic texture layer mapping ─────────────────────────────────────
 // MUST match the order in texture_array.rs TEXTURES:
@@ -47,9 +51,10 @@ struct FaceInfo {
 // ── Mesh accumulator ─────────────────────────────────────────────────────────
 
 type MeshData = (
-    Vec<u32>,      // packed vertex data (x, y, z, face_id, tex_id)
+    Vec<u32>,      // packed vertex data (x, y, z, face_id, fluid_offset, block_light, sky_light)
     Vec<u32>,      // triangle indices
     Vec<[f32; 2]>, // flow vector
+    Vec<u32>,      // texture array layer index (unbounded u32)
 );
 
 fn empty_mesh() -> MeshData { Default::default() }
@@ -108,11 +113,11 @@ fn push_quad(
 
         let packed: u32 = ((x & 0x3F) + (y & 0x3F) * 33 + (z & 0x3F) * 1089)
                         | ((face_id as u32 & 0x07) << 16)
-                        | ((tex_layer & 0x1F) << 19)
                         | ((block_lights[i] as u32 & 0x0F) << 24)
                         | ((sky_light as u32 & 0x0F) << 28);
                         
         bucket.0.push(packed);
+        bucket.3.push(tex_layer);
         // 【角落展開方向】：讓 Shader 能沿切線/副切線方向外擴面片邊緣，堵死 T-Junction
         // 頂點 0: 最小u最小v = (-1,-1), 1: 最大u最小v = (+1,-1)
         // 頂點 2: 最大u最大v = (+1,+1), 3: 最小u最大v = (-1,+1)
@@ -256,10 +261,11 @@ pub struct ComputeMeshTask(pub bevy::tasks::Task<Option<(MeshData, MeshData)>>);
 // ── Finalise mesh ─────────────────────────────────────────────────────────────
 
 fn finalize_mesh(data: MeshData, meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
-    let (packed, idx, flow) = data;
+    let (packed, idx, flow, tex_indices) = data;
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(ATTRIBUTE_PACKED_DATA, packed);
     mesh.insert_attribute(ATTRIBUTE_FLOW_VECTOR, flow);
+    mesh.insert_attribute(ATTRIBUTE_TEX_INDEX, tex_indices);
     mesh.insert_indices(Indices::U32(idx));
     meshes.add(mesh)
 }
@@ -620,7 +626,7 @@ fn generate_greedy_mesh(
                             // b0 朝向 b1 繪製 (+1 面)
                             let draws = (b0 != BlockType::Air && !b0.is_torch())
                                 && (b1 == BlockType::Air || b1.is_torch() || !b1.is_opaque() || (b0.is_leaves() && b1.is_leaves()))
-                                && !(b0 == b1 && b0 == BlockType::Glass);
+                                && !(b0 == b1 && (b0 == BlockType::Glass || b0 == BlockType::Ice));
                             if draws && slice >= 0 {
                                 (if b1.is_leaves() { gp0 } else { gp1 }, b0, 1)
                             } else {
@@ -630,7 +636,7 @@ fn generate_greedy_mesh(
                             // b1 朝向 b0 繪製 (-1 面)
                             let draws = (b1 != BlockType::Air && !b1.is_torch())
                                 && (b0 == BlockType::Air || b0.is_torch() || !b0.is_opaque() || (b0.is_leaves() && b1.is_leaves()))
-                                && !(b0 == b1 && b0 == BlockType::Glass);
+                                && !(b0 == b1 && (b0 == BlockType::Glass || b0 == BlockType::Ice));
                             if draws && slice < chunk_size_i - 1 {
                                 (if b0.is_leaves() { gp1 } else { gp0 }, b1, -1)
                             } else {
@@ -870,6 +876,7 @@ fn push_fluid_quad(
                         
         out.0.push(packed);
         out.2.push(flow);
+        out.3.push(4u32); // water_still texture layer
     }
 
     let indices = match face_id {
@@ -1159,6 +1166,7 @@ pub fn build_single_voxel_mesh_with_light(block: BlockType, sky_light: u8, block
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_PACKED_DATA, bucket.0);
     mesh.insert_attribute(ATTRIBUTE_FLOW_VECTOR, bucket.2);
+    mesh.insert_attribute(ATTRIBUTE_TEX_INDEX, bucket.3);
     mesh.insert_indices(Indices::U32(bucket.1));
     mesh
 }
@@ -1234,6 +1242,7 @@ pub fn build_item_drop_mesh(item_type: crate::item::ItemType, sky_light: u8, blo
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_PACKED_DATA, bucket.0);
     mesh.insert_attribute(ATTRIBUTE_FLOW_VECTOR, bucket.2);
+    mesh.insert_attribute(ATTRIBUTE_TEX_INDEX, bucket.3);
     mesh.insert_indices(Indices::U32(bucket.1));
     mesh
 }
@@ -1262,7 +1271,7 @@ pub fn build_compound_voxel_mesh_with_light(
     sky_light: u8,
     block_light: u8,
 ) -> Mesh {
-    let mut bucket: MeshData = (Vec::new(), Vec::new(), Vec::new());
+    let mut bucket: MeshData = empty_mesh();
     let block_map: std::collections::HashMap<IVec3, BlockType> = blocks.iter().copied().collect();
 
     for &(local_pos, block) in blocks {
@@ -1337,6 +1346,7 @@ pub fn build_compound_voxel_mesh_with_light(
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(ATTRIBUTE_PACKED_DATA, bucket.0);
     mesh.insert_attribute(ATTRIBUTE_FLOW_VECTOR, bucket.2);
+    mesh.insert_attribute(ATTRIBUTE_TEX_INDEX, bucket.3);
     mesh.insert_indices(Indices::U32(bucket.1));
     mesh
 }
@@ -1491,11 +1501,17 @@ mod tests {
         };
         assert_eq!(packed_data.len(), 24);
 
+        let tex_attr = mesh.attribute(ATTRIBUTE_TEX_INDEX).expect("Tex index attribute exists");
+        let tex_data: &[u32] = match tex_attr {
+            bevy::render::mesh::VertexAttributeValues::Uint32(v) => v,
+            _ => panic!("Expected Uint32 format for ATTRIBUTE_TEX_INDEX"),
+        };
+        assert_eq!(tex_data.len(), 24);
+
         // Check that all 6 face IDs (0..=5) are covered
         let mut face_seen = [false; 6];
-        for &packed in packed_data {
+        for (&packed, &tex_layer) in packed_data.iter().zip(tex_data.iter()) {
             let face_id = ((packed >> 16) & 0x07) as usize;
-            let tex_layer = (packed >> 19) & 0x0F;
             assert!(face_id < 6);
             face_seen[face_id] = true;
 
@@ -1518,14 +1534,13 @@ mod tests {
         let indices = mesh.indices().expect("Indices must exist");
         assert_eq!(indices.len(), 72); // 48 / 4 * 6 = 72 indices
 
-        let packed_attr = mesh.attribute(ATTRIBUTE_PACKED_DATA).expect("Packed attribute exists");
-        let packed_data: &[u32] = match packed_attr {
+        let tex_attr = mesh.attribute(ATTRIBUTE_TEX_INDEX).expect("Tex index attribute exists");
+        let tex_data: &[u32] = match tex_attr {
             bevy::render::mesh::VertexAttributeValues::Uint32(v) => v,
-            _ => panic!("Expected Uint32 format"),
+            _ => panic!("Expected Uint32 format for ATTRIBUTE_TEX_INDEX"),
         };
 
-        for &packed in packed_data {
-            let tex_layer = (packed >> 19) & 0x0F;
+        for &tex_layer in tex_data {
             assert_eq!(tex_layer, 13, "Torch must use texture layer 13");
         }
     }
@@ -1562,7 +1577,7 @@ mod tests {
             surface_heights: Some(Box::new([100; 1156])),
         };
 
-        let mut out = (Vec::new(), Vec::new(), Vec::new());
+        let mut out = empty_mesh();
         generate_fluid_mesh(chunk_pos, &input_data, &mut out);
 
         assert!(!out.0.is_empty(), "Fluid mesh vertices should be generated");
@@ -1578,7 +1593,7 @@ mod tests {
 
     #[test]
     fn test_quad_diagonal_flip_on_lighting_gradient() {
-        let mut bucket: MeshData = (Vec::new(), Vec::new(), Vec::new());
+        let mut bucket: MeshData = empty_mesh();
         let v1 = [0.0, 0.0, 0.0];
         let v2 = [1.0, 0.0, 0.0];
         let v3 = [1.0, 1.0, 0.0];
@@ -1648,7 +1663,7 @@ mod tests {
             surface_heights: Some(Box::new([100; 1156])),
         };
 
-        let mut out = (Vec::new(), Vec::new(), Vec::new());
+        let mut out = empty_mesh();
         generate_greedy_mesh(Entity::PLACEHOLDER, chunk_pos, &input_data, false, &mut out, true);
 
         // 驗證頂面 (+Y face_id = 2)：因具有非均勻火把光梯度，必須嚴格拆解為 2 個獨立的 1x1 quad (共 8 個頂點)，
@@ -1728,7 +1743,7 @@ mod tests {
             surface_heights: Some(Box::new([100; 1156])),
         };
 
-        let mut out = (Vec::new(), Vec::new(), Vec::new());
+        let mut out = empty_mesh();
         generate_greedy_mesh(Entity::PLACEHOLDER, chunk_pos, &input_data, false, &mut out, true);
 
         // 驗證貪婪網格生成：
@@ -1737,6 +1752,33 @@ mod tests {
         // 樹葉交界內部面（+X 朝右，-X 朝左）完整保留雙向面片（共 2 個 quad = 8 頂點）
         // 總計 8 個 quad = 32 個頂點 (若被舊版內部剔除則僅剩 6 個 quad = 24 頂點)
         assert_eq!(out.0.len(), 32, "Fancy Leaves 必須在相鄰樹葉之間保留雙向面片 (包含外圍合併共 32 頂點)");
+    }
+
+    #[test]
+    fn test_tex_index_supports_layers_above_32() {
+        let mut bucket = empty_mesh();
+        push_quad(
+            &mut bucket,
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0; 4],
+            128,
+            [15; 4],
+            [0; 4],
+            0,
+            1,
+            1,
+            false,
+            2,
+        );
+        assert_eq!(bucket.3.len(), 4);
+        assert!(
+            bucket.3.iter().all(|&t| t == 128),
+            "ATTRIBUTE_TEX_INDEX must preserve texture layers >= 32 without 5-bit truncation"
+        );
     }
 }
 

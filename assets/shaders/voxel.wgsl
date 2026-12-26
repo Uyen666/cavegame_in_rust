@@ -6,6 +6,7 @@ struct VertexInput {
     @builtin(instance_index) instance_index: u32,
     @location(0) packed_data: u32,
     @location(1) flow_vector: vec2<f32>,
+    @location(2) tex_index: u32,
 };
 
 struct VertexOutput {
@@ -35,6 +36,7 @@ struct EnvironmentUniform {
     camera_pos: vec4<f32>,
     mining_data: vec4<f32>,
     sun_dir: vec4<f32>,
+    season_tint: vec4<f32>,
 };
 @group(2) @binding(2) var<uniform> env: EnvironmentUniform;
 
@@ -51,13 +53,12 @@ fn vertex(
     let z = f32(xyz / 1089u);
     let face_id = (input.packed_data >> 16u) & 0x7u;
     
-    var tex_id = 4u;
+    var tex_id = input.tex_index;
     var y_offset_down = 0.0;
     
     if env.is_fluid == 1u {
         y_offset_down = f32((input.packed_data >> 19u) & 0x7u) / 8.0;
-    } else {
-        tex_id = (input.packed_data >> 19u) & 0x1Fu;
+        tex_id = 4u;
     }
 
     let block_light_int = (input.packed_data >> 24u) & 0x0Fu;
@@ -291,12 +292,18 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
         final_rgb = mix(water_base, sky_refl, fresnel) + warm_sun * spec;
         final_alpha = clamp(mix(0.54, 0.92, fresnel * 0.85), 0.48, 0.96);
     } else {
+        let frost = env.season_tint.w;
         if in.texture_index == 2u || in.texture_index == 7u {
-            albedo = albedo * vec3<f32>(0.45, 0.75, 0.35);
+            albedo = albedo * env.season_tint.rgb;
+            albedo = mix(albedo, vec3<f32>(0.88, 0.92, 0.96), frost * 0.55 * max(n.y, 0.0));
         } else if in.texture_index == 29u {
-            albedo = albedo * vec3<f32>(0.28, 0.48, 0.32);
+            let spruce_tint = mix(vec3<f32>(0.28, 0.48, 0.32), vec3<f32>(0.42, 0.56, 0.52), frost * 0.5);
+            albedo = albedo * spruce_tint;
+            albedo = mix(albedo, vec3<f32>(0.88, 0.93, 0.97), frost * 0.45 * max(n.y, 0.0));
         } else if in.texture_index == 12u {
             albedo = albedo * vec3<f32>(0.8, 0.9, 1.0);
+        } else if in.texture_index == 30u {
+            albedo = albedo * vec3<f32>(0.80, 0.92, 1.0);
         }
 
         // ☀️ 方向暖陽光 + 冷藍半球天光 + 6 面經典立體明暗（與 lod.wgsl 100% 同步）

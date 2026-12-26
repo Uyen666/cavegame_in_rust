@@ -86,7 +86,7 @@ pub struct BlockDefinition {
 }
 
 /// 全域 Static 數據驅動 Block 定義表 (0 鎖定開銷直尋)
-pub static BLOCK_DEFINITIONS: [BlockDefinition; 22] = [
+pub static BLOCK_DEFINITIONS: [BlockDefinition; 23] = [
     // 0: Air
     BlockDefinition {
         id: BlockType::Air,
@@ -439,6 +439,22 @@ pub static BLOCK_DEFINITIONS: [BlockDefinition; 22] = [
         is_torch: false,
         texture_mapping: BlockTextureMapping::Single(29),
     },
+    // 22: Ice
+    BlockDefinition {
+        id: BlockType::Ice,
+        name: "Ice",
+        is_solid: true,
+        is_opaque: false,
+        emitted_light: 0,
+        hardness: 0.5,
+        required_tier: ToolTier::None,
+        preferred_tool: ToolType::Pickaxe,
+        drop_table: DropTable::None,
+        sound_category: SoundCategory::Glass,
+        aabb_offsets: ([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        is_torch: false,
+        texture_mapping: BlockTextureMapping::Single(30),
+    },
 ];
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -480,6 +496,7 @@ mod tests {
             BlockType::Sandstone,
             BlockType::SpruceLog,
             BlockType::SpruceLeaves,
+            BlockType::Ice,
         ];
 
         for block in blocks {

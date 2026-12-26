@@ -17,6 +17,7 @@ pub struct EnvironmentUniform {
     pub camera_pos: Vec4,
     pub mining_data: Vec4, // (x, y, z, progress)
     pub sun_dir: Vec4,     // (dir.x, dir.y, dir.z, sun_elevation_factor)
+    pub season_tint: Vec4, // (foliage_r, foliage_g, foliage_b, winter_frost_factor)
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -74,6 +75,7 @@ impl Material for VoxelMaterial {
         let vertex_layout = layout.0.get_layout(&[
             crate::render::greedy::ATTRIBUTE_PACKED_DATA.at_shader_location(0),
             crate::render::greedy::ATTRIBUTE_FLOW_VECTOR.at_shader_location(1),
+            crate::render::greedy::ATTRIBUTE_TEX_INDEX.at_shader_location(2),
         ])?;
         
         // CRITICAL: Only overwrite the first buffer (mesh vertex data).

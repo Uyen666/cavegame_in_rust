@@ -28,6 +28,7 @@ pub enum BlockType {
     Sandstone = 19,
     SpruceLog = 20,
     SpruceLeaves = 21,
+    Ice = 22,
 }
 
 impl BlockType {

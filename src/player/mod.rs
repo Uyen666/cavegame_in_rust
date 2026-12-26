@@ -614,8 +614,12 @@ fn handle_flint_spark_crafting(
 fn player_interaction(
     mut commands: Commands,
     time: Res<Time>,
-    mouse_keys: Res<ButtonInput<MouseButton>>,
-    kbd_keys: Res<ButtonInput<KeyCode>>,
+    inputs: (Res<ButtonInput<MouseButton>>, Res<ButtonInput<KeyCode>>),
+    weather_env: (
+        Res<crate::world::WeatherState>,
+        Res<crate::world::GameCalendar>,
+        Res<crate::world::DayNightCycle>,
+    ),
     mut world: ResMut<WorldManager>,
     registry: Res<ItemRegistry>,
     mut particle_mgr: ResMut<crate::render::particles::ParticleManager>,
@@ -629,6 +633,8 @@ fn player_interaction(
     mut knapping_state: Option<ResMut<crate::ui::knapping::KnappingState>>,
     mut q_knapping_root: Query<&mut Visibility, (With<crate::ui::knapping::KnappingRootNode>, Without<crate::ui::inventory::InventoryRootNode>)>,
 ) {
+    let (mouse_keys, kbd_keys) = inputs;
+    let (weather, calendar, cycle) = weather_env;
     let Ok(mut window) = q_primary_window.get_single_mut() else { return; };
     if window.cursor.grab_mode != CursorGrabMode::Locked || cursor_just_locked.0 { return; }
     
@@ -1029,6 +1035,28 @@ fn player_interaction(
                             println!("[Vitals] Drank water while submerged! Thirst restored to: {:.1}%", vitals.thirst);
                         }
                     }
+                } else if forward.y > 0.65 && weather.intensity > 0.25 {
+                    // 🌧️ 甘霖解渴：雨天戶外抬頭仰望天空右鍵可直接接雨水解渴
+                    let eye_pos = p_feet + IVec3::Y;
+                    let sky_light = world.get_sky_light_global(eye_pos);
+                    if sky_light >= 13 {
+                        let climate = world.sample_climate_seasonal(eye_pos, calendar.temperature_offset_c(cycle.time));
+                        let local_w = crate::world::weather::effective_weather_at(
+                            weather.current,
+                            climate.temp_c,
+                            climate.rainfall,
+                        );
+                        if matches!(local_w, crate::world::WeatherType::Rain | crate::world::WeatherType::Thunderstorm) {
+                            if let Some(ref mut vitals) = maybe_vitals {
+                                if vitals.thirst < vitals.max_thirst {
+                                    vitals.thirst = (vitals.thirst + 10.0).min(vitals.max_thirst);
+                                    vitals.wetness = (vitals.wetness + 0.04).min(1.0);
+                                    particle_mgr.spawn_debris(start + *forward * 0.9, Color::srgb_u8(90, 175, 250), 8);
+                                    println!("[Vitals] Caught rainwater from the sky! Thirst restored to: {:.1}%", vitals.thirst);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1061,11 +1089,14 @@ pub fn calculate_sky_and_fog_color(
 fn update_fog_color(
     world_manager: Res<crate::world::WorldManager>,
     cycle: Res<crate::world::DayNightCycle>,
+    calendar: Res<crate::world::GameCalendar>,
+    weather: Res<crate::world::WeatherState>,
     config: Res<crate::config::EngineConfig>,
     mut clear_color: ResMut<ClearColor>,
     mut q_fog: Query<&mut FogSettings, With<PlayerCamera>>,
     mut q_proj: Query<&mut Projection, With<PlayerCamera>>,
     q_camera: Query<&GlobalTransform, With<PlayerCamera>>,
+    gt: Res<crate::render::textures::GameTextures>,
     mut materials: ResMut<Assets<crate::render::material::VoxelMaterial>>,
     mut lod_materials: ResMut<Assets<crate::render::lod::LODMaterial>>,
     mut lod_water_materials: ResMut<Assets<crate::render::lod::LODWaterMaterial>>,
@@ -1081,22 +1112,60 @@ fn update_fog_color(
     );
     let in_water = world_manager.get_fluid_global(eye_pos) > 0;
     let sky_light = world_manager.get_sky_light_global(eye_pos) as f32;
+    let effective_sky_factor = weather.effective_sky_factor(cycle.sky_factor);
+    let eye_climate = world_manager.sample_climate_seasonal(eye_pos, calendar.temperature_offset_c(cycle.time));
+    let local_weather = crate::world::weather::effective_weather_at(
+        weather.current,
+        eye_climate.temp_c,
+        eye_climate.rainfall,
+    );
 
-    // 🚀 水中沉浸感知 vs 陸地大氣感知：
-    // 在水下時視距急劇縮短至 36 格，背景色切換為深邃海藍黑，還原真實深海能見度與幽暗壓迫感！
+    // 🚀 水中沉浸感知 vs 陸地大氣感知（融合天氣陰雲、雨雪濃霧與雷暴閃光）
     let (final_color, voxel_fog_start, voxel_fog_end, cam_fog_start, cam_fog_end) = if in_water {
-        let light_ratio = (sky_light / 15.0).clamp(0.0, 1.0) * cycle.sky_factor;
+        let light_ratio = (sky_light / 15.0).clamp(0.0, 1.0) * effective_sky_factor;
         let deep_abyss = bevy::color::LinearRgba::new(0.001, 0.003, 0.006, 1.0);
         let surface_sea = bevy::color::LinearRgba::new(0.015, 0.06, 0.16, 1.0);
         let water_color = deep_abyss.mix(&surface_sea, light_ratio);
         (Color::from(water_color), 2.0, 36.0, 2.0, 36.0)
     } else {
-        let c = calculate_sky_and_fog_color(sky_light, cycle.sky_factor, config.min_ambient_light);
-        // 🚀 大氣迷霧與遠景 LOD 全域動態對齊：
-        // 迷霧在方塊半徑約 80% 處提前溫和起步，讓體素邊界與 LOD 無縫融於天光大氣中！
+        let base_c = calculate_sky_and_fog_color(sky_light, effective_sky_factor, config.min_ambient_light);
+        let sky_exposure = (sky_light / 12.0).clamp(0.0, 1.0);
+        let day_t = ((effective_sky_factor - 0.05) / 0.95).clamp(0.0, 1.0);
+        let base_lin = base_c.to_linear();
+        let weather_fog_target = match local_weather {
+            crate::world::WeatherType::Snow => {
+                let night_snow = bevy::color::LinearRgba::new(0.012, 0.016, 0.026, 1.0);
+                let day_snow = bevy::color::LinearRgba::new(0.68, 0.74, 0.82, 1.0);
+                night_snow.mix(&day_snow, day_t)
+            }
+            crate::world::WeatherType::Thunderstorm => {
+                let night_storm = bevy::color::LinearRgba::new(0.006, 0.008, 0.014, 1.0);
+                let day_storm = bevy::color::LinearRgba::new(0.24, 0.27, 0.33, 1.0);
+                night_storm.mix(&day_storm, day_t)
+            }
+            crate::world::WeatherType::Rain | crate::world::WeatherType::Overcast => {
+                let night_rain = bevy::color::LinearRgba::new(0.008, 0.010, 0.018, 1.0);
+                let day_rain = bevy::color::LinearRgba::new(0.36, 0.42, 0.49, 1.0);
+                night_rain.mix(&day_rain, day_t)
+            }
+            crate::world::WeatherType::Clear => base_lin,
+        };
+        let overcast_blend = ((weather.cloud_coverage - 0.30) / 0.70).clamp(0.0, 1.0) * 0.78 * sky_exposure;
+        let mut mixed_lin = base_lin.mix(&weather_fog_target, overcast_blend);
+        if weather.lightning_flash > 0.01 && sky_exposure > 0.05 {
+            let flash_col = bevy::color::LinearRgba::new(0.75, 0.84, 1.0, 1.0);
+            mixed_lin = mixed_lin.mix(&flash_col, weather.lightning_flash * 0.45 * sky_exposure);
+        }
+        let c = Color::from(mixed_lin);
+
+        // 🚀 大氣迷霧與天氣能見度同步：晴天遠眺 4.6km，暴雨／暴雪平順收窄能見度營造壓迫氛圍
         let voxel_radius = (config.render_distance as f32 * 32.0) - 16.0;
-        let fog_start = (voxel_radius * 0.80).max(160.0);
-        let fog_end = crate::render::lod::LOD_FOG_END;
+        let clear_fog_start = (voxel_radius * 0.80).max(160.0);
+        let weather_target_end = local_weather.target_fog_end();
+        let fog_end_blend = weather.intensity.max(((weather.cloud_coverage - 0.30) / 0.70).clamp(0.0, 1.0) * 0.65);
+        let fog_end = crate::render::lod::LOD_FOG_END
+            + (weather_target_end - crate::render::lod::LOD_FOG_END) * fog_end_blend;
+        let fog_start = (clear_fog_start * (1.0 - weather.intensity * 0.45)).min(fog_end * 0.45);
         (
             c,
             fog_start,
@@ -1150,23 +1219,31 @@ fn update_fog_color(
     let sun_phase = (cycle.time - 6.0) / 24.0 * std::f32::consts::TAU;
     let sun_vec = Vec3::new(sun_phase.cos() * 0.85, sun_phase.sin(), 0.38).normalize();
     let sun_dir_uniform = Vec4::new(sun_vec.x, sun_vec.y, sun_vec.z, sun_vec.y);
+    let foliage = calendar.foliage_tint(cycle.time);
+    let season_tint_uniform = Vec4::new(foliage.x, foliage.y, foliage.z, calendar.winter_frost_factor(cycle.time));
 
-    for (_, mat) in materials.iter_mut() {
-        mat.env.fog_start = voxel_fog_start;
-        mat.env.fog_end = voxel_fog_end;
-        mat.env.curvature_radius = config.world_curvature_radius;
-        mat.env.fog_color = fog_col;
-        mat.env.camera_pos = cam_pos;
-        mat.env.mining_data = mining_data;
-        mat.env.sun_dir = sun_dir_uniform;
+    for handle in [&gt.material, &gt.fluid_material] {
+        if let Some(mat) = materials.get_mut(handle) {
+            mat.env.fog_start = voxel_fog_start;
+            mat.env.fog_end = voxel_fog_end;
+            mat.env.curvature_radius = config.world_curvature_radius;
+            mat.env.fog_color = fog_col;
+            mat.env.camera_pos = cam_pos;
+            mat.env.mining_data = mining_data;
+            mat.env.sun_dir = sun_dir_uniform;
+            mat.env.season_tint = season_tint_uniform;
+        }
     }
 
-    // 🌌 同步程序化大氣天空穹頂（太陽位置、地平線霧色與晝夜天光係數）
+    // 🌌 同步程序化大氣天空穹頂（太陽位置、地平線霧色、晝夜天光係數與天氣雲量／閃電）
     let mut dirty_sky_ids = Vec::new();
     for (id, mat) in sky_materials.iter() {
         if (mat.uniform.sun_dir - sun_dir_uniform).length_squared() > 0.00001
             || (mat.uniform.fog_color - fog_col).length_squared() > 0.00001
-            || (mat.uniform.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.uniform.sky_factor - effective_sky_factor).abs() > 0.0005
+            || (mat.uniform.cloud_coverage - weather.cloud_coverage).abs() > 0.001
+            || (mat.uniform.storm_dimming - weather.sky_dimming).abs() > 0.001
+            || (mat.uniform.lightning_flash - weather.lightning_flash).abs() > 0.001
         {
             dirty_sky_ids.push(id);
         }
@@ -1175,7 +1252,10 @@ fn update_fog_color(
         if let Some(mat) = sky_materials.get_mut(id) {
             mat.uniform.sun_dir = sun_dir_uniform;
             mat.uniform.fog_color = fog_col;
-            mat.uniform.sky_factor = cycle.sky_factor;
+            mat.uniform.sky_factor = effective_sky_factor;
+            mat.uniform.cloud_coverage = weather.cloud_coverage;
+            mat.uniform.storm_dimming = weather.sky_dimming;
+            mat.uniform.lightning_flash = weather.lightning_flash;
         }
     }
 
@@ -1269,10 +1349,11 @@ fn update_fog_color(
         if bounds_dirty
             || (mat.env.fog_start - cam_fog_start).abs() > 0.001
             || (mat.env.fog_end - cam_fog_end).abs() > 0.001
-            || (mat.env.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.env.sky_factor - effective_sky_factor).abs() > 0.0005
             || (mat.env.curvature_radius - target_curve).abs() > 0.1
             || (mat.env.fog_color - fog_col).length_squared() > 0.00001
             || (mat.env.sun_dir - sun_dir_uniform).length_squared() > 0.00001
+            || (mat.env.season_tint - season_tint_uniform).length_squared() > 0.00001
         {
             dirty_lod_ids.push(id);
         }
@@ -1284,10 +1365,11 @@ fn update_fog_color(
             }
             mat.env.fog_start = cam_fog_start;
             mat.env.fog_end = cam_fog_end;
-            mat.env.sky_factor = cycle.sky_factor;
+            mat.env.sky_factor = effective_sky_factor;
             mat.env.curvature_radius = target_curve;
             mat.env.fog_color = fog_col;
             mat.env.sun_dir = sun_dir_uniform;
+            mat.env.season_tint = season_tint_uniform;
         }
     }
 
@@ -1297,10 +1379,11 @@ fn update_fog_color(
         if bounds_dirty
             || (mat.env.fog_start - cam_fog_start).abs() > 0.001
             || (mat.env.fog_end - cam_fog_end).abs() > 0.001
-            || (mat.env.sky_factor - cycle.sky_factor).abs() > 0.0005
+            || (mat.env.sky_factor - effective_sky_factor).abs() > 0.0005
             || (mat.env.curvature_radius - target_curve).abs() > 0.1
             || (mat.env.fog_color - fog_col).length_squared() > 0.00001
             || (mat.env.sun_dir - sun_dir_uniform).length_squared() > 0.00001
+            || (mat.env.season_tint - season_tint_uniform).length_squared() > 0.00001
         {
             dirty_water_ids.push(id);
         }
@@ -1312,10 +1395,11 @@ fn update_fog_color(
             }
             mat.env.fog_start = cam_fog_start;
             mat.env.fog_end = cam_fog_end;
-            mat.env.sky_factor = cycle.sky_factor;
+            mat.env.sky_factor = effective_sky_factor;
             mat.env.curvature_radius = target_curve;
             mat.env.fog_color = fog_col;
             mat.env.sun_dir = sun_dir_uniform;
+            mat.env.season_tint = season_tint_uniform;
         }
     }
 }

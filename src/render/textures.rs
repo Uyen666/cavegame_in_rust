@@ -8,6 +8,8 @@ pub struct GameTextures {
     pub array_texture: Handle<Image>,
     pub material: Handle<VoxelMaterial>,
     pub fluid_material: Handle<VoxelMaterial>,
+    /// Dedicated immutable daytime material for 3D UI block previews (Hotbar & Inventory).
+    pub ui_preview_material: Handle<VoxelMaterial>,
     pub ready: bool,
 }
 
@@ -65,6 +67,7 @@ fn load_textures(
             camera_pos: Vec4::ZERO,
             mining_data: Vec4::ZERO,
             sun_dir: Vec4::new(0.4, 0.85, 0.35, 1.0),
+            season_tint: Vec4::new(0.45, 0.78, 0.35, 0.0),
         },
         alpha_mode: AlphaMode::Mask(0.5),
     });
@@ -84,13 +87,35 @@ fn load_textures(
             camera_pos: Vec4::ZERO,
             mining_data: Vec4::ZERO,
             sun_dir: Vec4::new(0.4, 0.85, 0.35, 1.0),
+            season_tint: Vec4::new(0.45, 0.78, 0.35, 0.0),
         },
         alpha_mode: AlphaMode::Blend,
+    });
+
+    let ui_preview_material_handle = materials.add(VoxelMaterial {
+        texture_array: image_handle.clone(),
+        env: crate::render::material::EnvironmentUniform {
+            is_fluid: 0,
+            fluid_scroll_speed: 0.0,
+            sky_factor: 1.0,
+            fog_start: 1000.0,
+            fog_end: 2000.0,
+            curvature_radius: 0.0,
+            _pad1: 0.0,
+            _pad2: 0.0,
+            fog_color: Vec4::new(0.5, 0.8, 1.0, 1.0),
+            camera_pos: Vec4::ZERO,
+            mining_data: Vec4::ZERO,
+            sun_dir: Vec4::new(0.45, 0.82, 0.35, 0.82),
+            season_tint: Vec4::new(0.45, 0.78, 0.35, 0.0),
+        },
+        alpha_mode: AlphaMode::Mask(0.5),
     });
 
     gt.array_texture = image_handle;
     gt.material = material_handle;
     gt.fluid_material = fluid_material_handle;
+    gt.ui_preview_material = ui_preview_material_handle;
     gt.ready = true;
     info!("Texture array loaded and VoxelMaterial created.");
 }

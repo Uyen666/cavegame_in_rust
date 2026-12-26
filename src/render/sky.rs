@@ -12,9 +12,9 @@ pub struct SkyUniform {
     pub sun_dir: Vec4,
     pub fog_color: Vec4,
     pub sky_factor: f32,
-    pub _pad0: f32,
-    pub _pad1: f32,
-    pub _pad2: f32,
+    pub cloud_coverage: f32,
+    pub storm_dimming: f32,
+    pub lightning_flash: f32,
 }
 
 /// Custom Bevy material rendering the inside of the atmospheric sky sphere.
@@ -83,9 +83,9 @@ fn setup_sky_dome(
             sun_dir: Vec4::new(0.4, 0.85, 0.35, 0.85),
             fog_color: Vec4::new(0.5, 0.8, 1.0, 1.0),
             sky_factor: 1.0,
-            _pad0: 0.0,
-            _pad1: 0.0,
-            _pad2: 0.0,
+            cloud_coverage: 0.24,
+            storm_dimming: 0.0,
+            lightning_flash: 0.0,
         },
     });
 

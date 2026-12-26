@@ -16,9 +16,17 @@ pub struct FluidTickTimer(pub Timer);
 pub fn update_day_night_cycle(
     time: Res<Time>,
     mut cycle: ResMut<crate::world::DayNightCycle>,
+    mut calendar: ResMut<crate::world::GameCalendar>,
+    weather: Res<crate::world::WeatherState>,
+    gt: Res<crate::render::textures::GameTextures>,
     mut materials: ResMut<Assets<crate::render::material::VoxelMaterial>>,
 ) {
-    cycle.time = (cycle.time + cycle.time_rate * time.delta_seconds()) % 24.0;
+    let next_time = cycle.time + cycle.time_rate * time.delta_seconds();
+    if next_time >= 24.0 {
+        let elapsed_days = (next_time / 24.0).floor() as u32;
+        calendar.advance_days(elapsed_days);
+    }
+    cycle.time = next_time.rem_euclid(24.0);
     
     // Mapping: 6am (0.0) -> 12pm (1.0) -> 18pm (0.0) -> night
     let phase = (cycle.time - 6.0) / 24.0 * std::f32::consts::TAU;
@@ -26,8 +34,11 @@ pub fn update_day_night_cycle(
     let sky_factor = base_factor.max(0.05); // Slight moonlight ambient
     cycle.sky_factor = sky_factor;
 
-    for (_, mat) in materials.iter_mut() {
-        mat.env.sky_factor = sky_factor;
+    let effective_sky = weather.effective_sky_factor(sky_factor);
+    for handle in [&gt.material, &gt.fluid_material] {
+        if let Some(mat) = materials.get_mut(handle) {
+            mat.env.sky_factor = effective_sky;
+        }
     }
 }
 

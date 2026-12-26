@@ -16,9 +16,9 @@ struct SkyUniform {
     sun_dir: vec4<f32>,   // xyz = normalized sun dir, w = elevation
     fog_color: vec4<f32>, // horizon base color synced with terrain fog
     sky_factor: f32,
-    _pad0: f32,
-    _pad1: f32,
-    _pad2: f32,
+    cloud_coverage: f32,
+    storm_dimming: f32,
+    lightning_flash: f32,
 };
 
 @group(2) @binding(0) var<uniform> sky: SkyUniform;
@@ -76,35 +76,52 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dusk_zenith = vec3<f32>(0.10, 0.14, 0.34);
     let night_zenith = vec3<f32>(0.004, 0.008, 0.022);
 
-    let day_night_zenith = mix(night_zenith, mix(day_zenith, dusk_zenith, sunset), clamp(sky.sky_factor, 0.0, 1.0));
+    let clear_zenith = mix(night_zenith, mix(day_zenith, dusk_zenith, sunset), clamp(sky.sky_factor, 0.0, 1.0));
+    let storm_zenith = mix(vec3<f32>(0.012, 0.015, 0.022), vec3<f32>(0.24, 0.28, 0.34), clamp(sky.sky_factor, 0.0, 1.0));
+    let day_night_zenith = mix(clear_zenith, storm_zenith, clamp(sky.storm_dimming * 1.4, 0.0, 0.92));
     var col = mix(horizon_col, day_night_zenith, pow(elev, 0.55));
 
-    // 2. 太陽圓盤 + Mie 前向大氣霞光
+    // 2. 太陽圓盤 + Mie 前向大氣霞光（陰雨／雷暴雲層遮蔽太陽）
+    let clear_sky_vis = clamp(1.0 - sky.cloud_coverage * 0.92, 0.05, 1.0);
     let sun_dot = max(dot(dir, sun_d), 0.0);
     let warm_sun = mix(vec3<f32>(1.15, 1.06, 0.92), vec3<f32>(1.45, 0.65, 0.28), sunset);
-    let halo = pow(sun_dot, 8.0) * (0.24 + 0.45 * sunset) * sun_vis;
-    let tight_glow = pow(sun_dot, 96.0) * 0.75 * sun_vis;
-    let sun_disk = smoothstep(0.9986, 0.9993, sun_dot) * 2.4 * sun_vis;
+    let halo = pow(sun_dot, 8.0) * (0.24 + 0.45 * sunset) * sun_vis * clear_sky_vis;
+    let tight_glow = pow(sun_dot, 96.0) * 0.75 * sun_vis * clear_sky_vis;
+    let sun_disk = smoothstep(0.9986, 0.9993, sun_dot) * 2.4 * sun_vis * clear_sky_vis;
     col += warm_sun * (halo + tight_glow + sun_disk);
 
-    // 3. 高空漂移程序化雲層（dir.y > 0.03）
+    // 3. 高空漂移程序化雲層（dir.y > 0.03，受天氣 cloud_coverage 與 storm_dimming 驅動）
     if dir.y > 0.03 {
-        let t = view_bindings::globals.time * 0.012;
+        let t = view_bindings::globals.time * (0.012 + sky.storm_dimming * 0.025);
         let cloud_uv = (dir.xz / (dir.y + 0.18)) * 1.45 + vec2<f32>(t, t * 0.35);
         let n = cloud_fbm(cloud_uv);
-        let cloud_density = smoothstep(0.50, 0.74, n) * smoothstep(0.03, 0.22, dir.y);
-        let cloud_lit = mix(
+        let cov = clamp(sky.cloud_coverage, 0.0, 1.0);
+        let edge_lo = mix(0.56, 0.22, cov);
+        let edge_hi = mix(0.76, 0.56, cov);
+        let cloud_density = smoothstep(edge_lo, edge_hi, n) * smoothstep(0.03, 0.22, dir.y);
+        let cloud_lit_clear = mix(
             vec3<f32>(0.03, 0.04, 0.07),
             mix(vec3<f32>(0.96, 0.98, 1.0), vec3<f32>(1.15, 0.72, 0.48), sunset),
             clamp(sky.sky_factor, 0.0, 1.0)
         );
-        let cloud_shadow = mix(vec3<f32>(0.015, 0.02, 0.04), horizon_col * 0.92, clamp(sky.sky_factor, 0.0, 1.0));
-        let cloud_col = mix(cloud_shadow, cloud_lit, 0.55 + 0.45 * pow(sun_dot, 2.0));
-        col = mix(col, cloud_col, cloud_density * 0.78);
+        let cloud_lit = mix(cloud_lit_clear, storm_zenith * 1.15, clamp(sky.storm_dimming * 1.35, 0.0, 0.9));
+        let cloud_shadow = mix(
+            vec3<f32>(0.015, 0.02, 0.04),
+            horizon_col * mix(0.92, 0.55, sky.storm_dimming),
+            clamp(sky.sky_factor, 0.0, 1.0)
+        );
+        let cloud_col = mix(cloud_shadow, cloud_lit, 0.55 + 0.45 * pow(sun_dot, 2.0) * clear_sky_vis);
+        col = mix(col, cloud_col, cloud_density * mix(0.78, 0.94, cov));
     }
 
-    // 4. 夜間清澈星空
-    let night_vis = clamp(1.0 - sky.sky_factor * 3.5, 0.0, 1.0) * smoothstep(0.05, 0.25, dir.y);
+    // ⚡ 雷暴閃電天幕瞬間照亮
+    if sky.lightning_flash > 0.01 {
+        let flash_glow = sky.lightning_flash * (0.35 + 0.45 * elev);
+        col += vec3<f32>(0.78, 0.86, 1.0) * flash_glow;
+    }
+
+    // 4. 夜間清澈星空（陰雲覆蓋時隱藏）
+    let night_vis = clamp(1.0 - sky.sky_factor * 3.5, 0.0, 1.0) * smoothstep(0.05, 0.25, dir.y) * clear_sky_vis;
     if night_vis > 0.01 {
         let star_cell = floor(dir.xz / max(dir.y + 0.1, 0.1) * 140.0);
         let s = hash21(star_cell);

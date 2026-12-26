@@ -84,6 +84,7 @@ pub fn get_block_debris_color(block: BlockType) -> Color {
         BlockType::Sandstone => Color::srgb(0.84, 0.78, 0.56),
         BlockType::SpruceLog => Color::srgb(0.25, 0.17, 0.10),
         BlockType::SpruceLeaves => Color::srgb(0.16, 0.34, 0.22),
+        BlockType::Ice => Color::srgba(0.68, 0.86, 1.0, 0.85),
         BlockType::Torch
         | BlockType::TorchWallN
         | BlockType::TorchWallS

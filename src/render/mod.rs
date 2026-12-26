@@ -5,6 +5,7 @@ pub mod material;
 pub mod particles;
 pub mod lod;
 pub mod sky;
+pub mod weather;
 
 use bevy::prelude::*;
 use textures::TexturePlugin;
@@ -18,6 +19,7 @@ impl Plugin for RenderPlugin {
            .add_plugins(particles::ParticlesPlugin)
            .add_plugins(lod::LODPlugin)
            .add_plugins(sky::SkyPlugin)
+           .add_plugins(weather::WeatherRenderPlugin)
            .add_plugins(MaterialPlugin::<VoxelMaterial> {
                prepass_enabled: false,
                ..default()

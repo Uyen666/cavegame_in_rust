@@ -25,6 +25,7 @@ pub enum ItemType {
     Sandstone = 15,
     SpruceLog = 16,
     SpruceLeaves = 17,
+    Ice = 18,
 
     // Materials / Drops
     Coal = 100,
@@ -73,6 +74,7 @@ impl ItemType {
             BlockType::Sandstone => Some(ItemType::Sandstone),
             BlockType::SpruceLog => Some(ItemType::SpruceLog),
             BlockType::SpruceLeaves => Some(ItemType::SpruceLeaves),
+            BlockType::Ice => Some(ItemType::Ice),
         }
     }
 
@@ -95,6 +97,7 @@ impl ItemType {
             ItemType::Sandstone => Some(BlockType::Sandstone),
             ItemType::SpruceLog => Some(BlockType::SpruceLog),
             ItemType::SpruceLeaves => Some(BlockType::SpruceLeaves),
+            ItemType::Ice => Some(BlockType::Ice),
             _ => None,
         }
     }
@@ -189,6 +192,7 @@ impl ItemRegistry {
             ItemType::Sandstone => ("Sandstone", ItemKind::Block(BlockType::Sandstone), 64, ItemPhysicsProperties::default()),
             ItemType::SpruceLog => ("Spruce Log", ItemKind::Block(BlockType::SpruceLog), 64, ItemPhysicsProperties { buoyancy: 18.0, ..default() }),
             ItemType::SpruceLeaves => ("Spruce Leaves", ItemKind::Block(BlockType::SpruceLeaves), 64, ItemPhysicsProperties { buoyancy: 18.0, ..default() }),
+            ItemType::Ice => ("Ice", ItemKind::Block(BlockType::Ice), 64, ItemPhysicsProperties { buoyancy: 10.0, ..default() }),
 
             ItemType::Coal => ("Coal", ItemKind::Material, 64, ItemPhysicsProperties { scale: Vec3::new(0.24, 0.08, 0.24), half_height: 0.04, flat_resting: true, ..default() }),
             ItemType::IronIngot => ("Iron Ingot", ItemKind::Material, 64, ItemPhysicsProperties { scale: Vec3::new(0.28, 0.08, 0.20), half_height: 0.04, flat_resting: true, ..default() }),

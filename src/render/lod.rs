@@ -133,6 +133,8 @@ pub struct LODEnvironmentUniform {
     pub inner_bounds: Vec4,
     /// Normalized sun direction (`xyz`) and sun warmth/elevation factor (`w`).
     pub sun_dir: Vec4,
+    /// Seasonal broadleaf foliage tint (`xyz`) and winter frost factor (`w` in `0..=1`).
+    pub season_tint: Vec4,
 }
 
 /// 🏔️ 體素階梯地表材質（含真實 Texture2DArray 綁定，不透明 / AlphaMask 寫入深度緩衝）
@@ -307,6 +309,7 @@ pub fn setup_lod(
             fog_color: Vec4::new(0.5, 0.8, 1.0, 1.0),
             inner_bounds: init_bounds,
             sun_dir: Vec4::new(0.4, 0.85, 0.35, 1.0),
+            season_tint: Vec4::new(0.45, 0.78, 0.35, 0.0),
         };
         let mut water_env = terrain_env.clone();
         water_env.inner_radius = cfg.water_inner_radius;

@@ -17,8 +17,8 @@
 | **宏觀板塊地形** | **Tectonic**<br>**Terralith**<br>**Continents** | 連續大陸板塊 (Coherent Continents)、超深海盆海溝、階梯台地、峽谷沖切 | ✅ **【已實裝・Layer 0】1024 宏觀世界、`SEA_LEVEL = 256`、C1 連續大陸架、深海海溝與峽谷侵蝕** |
 | **水文流域與水系** | **Streams Reflowing**<br>**Dynamic Waters**<br>**Fluid Physics** | D8 水流匯流 (Flow Routing)、高海拔湖泊、奔流瀑布、河床沙灘黏土沉積 | ✅ **【已實裝・Layer 0】自然水生成（寫入 `fluid_buffer`）、高山懸崖瀑布、水岸沙灘／礫石與生黏土 (`Clay`) 沉積** |
 | **雙軸氣候與生態** | **TerraFirmaCraft (TFC)**<br>**Whittaker Biome Model** | 溫度場 (Temp) + 降水場 (Rainfall)、海拔直減率 (Lapse Rate)、多樣化植被生態群系 | ✅ **【已實裝・Layer 1】共用 `biome.rs` 雙軸氣候場、海拔直減率、5 大生態系（沙漠／草原／橡木林／沼澤／寒帶雲杉雪峰）、近遠景 LOD 同步與生理環境溫差連動** |
-| **天文日曆與四季** | **Serene Seasons** | 天文日曆 (Calendar)、四季平滑更替、夏熱冬寒、冬季雪線下移、水面結冰與春季融雪 | ⏳ **【下一階段指標・Layer 2】GameCalendar 系統、四季溫度餘弦偏移、水冰相變** |
-| **動態天氣與大氣** | **Weather, Storms & Tornadoes**<br>**Cold Sweat** | 晴/陰/雨/雪/雷暴狀態機、降雨粒子、露天接雨水解渴、雨雪淋濕失溫 (Wetness) | ⏳ **【下一階段指標・Layer 3】動態天氣調度器、雨雪視效與玩家生理環境驅動** |
+| **天文日曆與四季** | **Serene Seasons** | 天文日曆 (Calendar)、四季平滑更替、夏熱冬寒、冬季雪線下移、水面結冰與春季融雪 | ✅ **【已實裝・Layer 2】`calendar.rs` 48 天天文日曆、四季 C∞ 溫差、近遠景季節葉色／冬霜同步與 `Ice` 水冰相變** |
+| **動態天氣與大氣** | **Weather, Storms & Tornadoes**<br>**Cold Sweat** | 晴/陰/雨/雪/雷暴狀態機、降雨粒子、露天接雨水解渴、雨雪淋濕失溫 (Wetness) | ✅ **【已實裝・Layer 3】`weather.rs` 五態天氣機、視錐零分配雨雪粒子池、天空雲霧／閃電連動、淋雨失溫與仰望接雨水** |
 | **微氣候與體溫** | **Cold Sweat**<br>**Tough As Nails** | 熱擴散對流、日照遮蔭溫差、室內洞穴保溫、體溫失溫/中暑視效 | 🟡 **【已實裝核心狀態機】玩家五大生理體徵 (體溫/口渴/耐力/濕度/負重)** |
 | **聲學環境** | **Sound Physics Remastered**<br>**Dynamic Surroundings** | 空間射線殘響 (Raytraced Reverb)、遮擋過濾、風林音效 | ⏳ **【後續規劃】體素空間音效與動態環境聲學** |
 | **空氣動力載具** | **Valkyrien Skies 2 (VS2)**<br>**Clockwork / Eureka** | 體素拼裝剛體化 (Sub-grid)、風阻浮力矩陣、空氣動力學 | ⏳ **【後續規劃】多體素載具剛體化與滑翔動力學** |
@@ -104,7 +104,7 @@
 ---
 
 ### 5. ☀️ 天文日曆與四季循環更迭 (Serene Seasons & Game Calendar)
-* **當前狀態**：⏳ **【下一階段指標・Layer 2】**
+* **當前狀態**：✅ **【已實裝・Layer 2】（`src/world/calendar.rs`、`BlockType::Ice`、四季溫差、近遠景葉色／冬霜 Shader 同步與 `F3+N` 測試快捷鍵）**
 * **主要參考模組**：
   * **Serene Seasons**：
     * 將時間維度推向真實流逝的「四季」：春（Spring）、夏（Summer）、秋（Autumn）、冬（Winter）；
@@ -125,7 +125,7 @@
 ---
 
 ### 6. 🌧️ 動態天氣系統與大氣環境 (Weather, Storms & Dynamic Atmosphere)
-* **當前狀態**：⏳ **【下一階段指標・Layer 3】**
+* **當前狀態**：✅ **【已實裝・Layer 3】（`src/world/weather.rs`、`src/render/weather.rs`、天空雲量／閃電／濃霧連動、露天淋雨失溫、抬頭接雨水與 `F3+M` 測試快捷鍵）**
 * **主要參考模組**：
   * **Weather, Storms & Tornadoes (CoroUtil)**：局域性天氣前線、烏雲密佈、狂風暴雨、閃電雷鳴、降雨地面積水。
   * **Cold Sweat**：雨天露天會迅速累積玩家潮濕度（`wetness`），在低溫或冷風中引發劇烈失溫。

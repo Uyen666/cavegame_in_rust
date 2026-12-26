@@ -24,8 +24,9 @@ src/
 │   ├── material.rs (流體雙面渲染與網格材質流水線管線配置)
 │   ├── particles.rs(輕量化 3D 體素碎屑與火花粒子系統)
 │   ├── sky.rs      (程序化大氣天空穹頂：Rayleigh 漸層、太陽圓盤／Mie 霞光、漂移雲層與夜間星空)
-│   ├── texture_array.rs (5 層線性 Mipmap Texture2DArray 生成與管理，打包 30 層方塊與物品貼圖)
-│   └── textures.rs (材質載入器與資產管理)
+│   ├── texture_array.rs (5 層線性 Mipmap Texture2DArray 生成與管理，已透過獨立 u32 屬性解除 32 層上限，打包 31 層貼圖)
+│   ├── textures.rs (材質載入器與資產管理)
+│   └── weather.rs  (視錐局部零分配雨絲／雪花粒子池與天空光屋頂遮蔽判定)
 ├── ui/             (使用者介面模組)
 │   ├── mod.rs      (UI 系統入口)
 │   ├── debug.rs    (F3 定時除錯疊加層、區塊狀態、生理數值與平滑光照動態開關)
@@ -39,6 +40,8 @@ src/
 └── world/          (核心世界資料結構與管理系統)
     ├── mod.rs      (WorldManager、區塊 3D 動態加載/卸載生命週期調度與真理之源)
     ├── biome.rs    (Whittaker 雙軸氣候模型：溫度場、降水場、海拔直減率與 5 大生態系分類)
+    ├── calendar.rs (Layer 2 天文日曆 GameCalendar、四季溫差／葉色／冬霜曲線與節流水冰相變)
+    ├── weather.rs  (Layer 3 五態動態天氣狀態機、局域溫濕度雨轉雪／沙漠抑雨、風向與閃電)
     ├── systems.rs  (Bevy ECS 系統分流：處理實體生成、網格髒污追蹤與非同步加載輪詢)
     ├── chunk.rs    (Chunk 實體結構與 1D 扁平化 ChunkBuffer，儲存方塊資料)
     ├── collapse.rs (地質結構穩定度、礦坑木支架與覆岩應力坍塌物理)
@@ -468,3 +471,15 @@ src/
   - **5 層線性 Mipmap 紋理陣列與旁觀者豁免 (`texture_array.rs`, `vitals.rs`)**：
     - `Texture2DArray` 實作 CPU 端線性空間 Alpha 加權 5 層 Mipmap（`16→8→4→2→1`），搭配 `Nearest` 放大＋三線性 `Linear` 縮小／Mipmap 過濾（`anisotropy_clamp = 1` 符合 `wgpu` 規範），近景銳利且根除中遠景草山混疊雜訊。
     - `update_player_vitals_system` 針對旁觀者模式豁免失溫／口渴扣血；全專案 `cargo check` 0 警告、`cargo test` 79/79 通過。
+
+- **12/26 解鎖 Texture2DArray 32 層上限、Layer 2 四季日曆／水冰相變與 Layer 3 動態天氣大氣系統**:
+  - **解除 32 層貼圖天花板 (`greedy.rs`, `material.rs`, `voxel.wgsl`)**：將紋理層索引自 `packed_data` 舊 5-bit (`0..31`) 抽離為獨立 32-bit 頂點屬性 `ATTRIBUTE_TEX_INDEX` (`@location(2)`)，支援突破 32 層擴容且保留原有光照／流體打包格式零破壞。
+  - **Layer 2 天文日曆、四季生態與水冰相變 (`src/world/calendar.rs`, `biome.rs`, `voxel.wgsl`, `lod.wgsl`)**：
+    - 建立 48 天／12 月／4 季 `GameCalendar` 資源（與 `DayNightCycle` 跨日同步），採 $C^\infty$ 平滑曲線計算季節溫差（盛夏 `+12°C`、嚴冬 `-18°C`）、平滑葉色色偏（春綠→夏深綠→秋金橙→冬霜灰）與冬霜係數，並同步推播至 `VoxelMaterial`、`LODMaterial` 與 `LODWaterMaterial`，近景與 4.86km 遠景四季無縫共舞。
+    - 新增 `BlockType::Ice`（Layer 30 `ice.png`、透明鄰面剔除、3D 預覽與 `ItemType::Ice`）與 0.5s 節流（每次 24 柱）地表水冰相變系統：零下露天靜水結冰、回暖或靠近火把（方塊光 `>= 10`）自動融水。
+  - **Layer 3 動態天氣、視錐雨雪粒子與生理閉環 (`src/world/weather.rs`, `src/render/weather.rs`, `sky.wgsl`, `vitals.rs`, `player/mod.rs`)**：
+    - 實裝 `Clear / Overcast / Rain / Thunderstorm / Snow` 五態天氣調度器，依季節權重輪轉並平滑插值雲量、天光壓暗、能見度與雷暴閃電；局域氣候自動執行「零下轉雪」與「沙漠抑雨」。
+    - 建置零配置 320 顆視錐循環雨絲／雪花粒子池，透過 O(1) `sky_light >= 13` 屋頂／洞穴遮蔽防線杜絕室內下雨；連動 `sky.wgsl` 雲層厚度、太陽／星空遮蔽與閃電照亮，並依天氣動態調節霧色與能見度（`4.6km → 950m`）。
+    - 生理閉環整合：露天淋雨／降雪持續拉升 `wetness` 引發低溫失溫威脅、遮蔽或火把可避雨烘乾；雨天戶外仰望天空右鍵可直接接雨水回復口渴度。
+    - F3 Debug HUD 顯示完整年月日／季節溫偏與全域／局域天氣狀態，並提供 `F3 + N`（切下一季）與 `F3 + M`（切換天氣）即時驗證熱鍵。
+  - **UI 3D 預覽離屏相機競態根治 (`src/ui/hud.rs`, `src/render/textures.rs`)**：建立獨立不可變日間攝影棚材質 `ui_preview_material`（隔離晝夜／水下／曲率），並讓 `manage_ui_camera_sleep` 等待 `shaders/voxel.wgsl` 載入完成後才倒數 15 幀休眠＋掛載 `NoFrustumCulling`，根除冷啟動時 Hotbar／背包 3D 方塊圖示空白問題；同步清除 HUD 體溫 `°` 缺字方框。

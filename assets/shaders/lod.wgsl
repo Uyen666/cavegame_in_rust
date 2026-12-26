@@ -33,6 +33,7 @@ struct LODEnvironmentUniform {
     fog_color: vec4<f32>,
     inner_bounds: vec4<f32>,
     sun_dir: vec4<f32>,
+    season_tint: vec4<f32>,
 };
 
 @group(2) @binding(2) var<uniform> env: LODEnvironmentUniform;
@@ -168,13 +169,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit_rgb = mix(water_base, sky_refl, fresnel) + warm_sun * spec;
         out_alpha = clamp(mix(in.color.a, 0.92, fresnel * 0.85), 0.48, 0.96);
     } else {
+        let frost = env.season_tint.w;
         var albedo = in.color.rgb;
         if in.tex_index == 2u || in.tex_index == 7u {
-            let exact_foliage = tex_sample.rgb * vec3<f32>(0.45, 0.75, 0.35);
-            albedo = mix(in.color.rgb, exact_foliage, detail_weight);
+            let seasonal_ratio = env.season_tint.rgb / vec3<f32>(0.45, 0.75, 0.35);
+            let macro_seasonal = in.color.rgb * mix(vec3<f32>(1.0), seasonal_ratio, 0.85);
+            let exact_foliage = tex_sample.rgb * env.season_tint.rgb;
+            albedo = mix(macro_seasonal, exact_foliage, detail_weight);
+            albedo = mix(albedo, vec3<f32>(0.88, 0.92, 0.96), frost * 0.55 * max(n.y, 0.0));
         } else if in.tex_index == 29u {
-            let exact_spruce = tex_sample.rgb * vec3<f32>(0.28, 0.48, 0.32);
+            let spruce_tint = mix(vec3<f32>(0.28, 0.48, 0.32), vec3<f32>(0.42, 0.56, 0.52), frost * 0.5);
+            let exact_spruce = tex_sample.rgb * spruce_tint;
             albedo = mix(in.color.rgb, exact_spruce, detail_weight);
+            albedo = mix(albedo, vec3<f32>(0.88, 0.93, 0.97), frost * 0.45 * max(n.y, 0.0));
         } else {
             albedo = mix(in.color.rgb, tex_sample.rgb, detail_weight);
         }

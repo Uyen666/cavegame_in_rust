@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 use crate::phys::components::FluidSensor;
 use crate::world::WorldManager;
-use crate::world::DayNightCycle;
+use crate::world::{DayNightCycle, GameCalendar, WeatherState};
+use crate::world::weather::{compute_weather_wetness_rate, effective_weather_at};
 use crate::item::{Inventory, ItemType};
 
 /// 玩家生理狀態組件 (Hardcore Physiology Vitals)
@@ -99,6 +100,8 @@ pub fn update_player_vitals_system(
     time: Res<Time>,
     world: Res<WorldManager>,
     cycle: Res<DayNightCycle>,
+    calendar: Res<GameCalendar>,
+    weather: Res<WeatherState>,
     keys: Res<ButtonInput<KeyCode>>,
     mut query: Query<(&Transform, &crate::player::Player, &FluidSensor, &Inventory, &mut PlayerVitals)>,
 ) {
@@ -137,22 +140,32 @@ pub fn update_player_vitals_system(
             transform.translation.z.floor() as i32,
         );
         let block_light = world.get_block_light_global(player_eye);
-        let climate = world.sample_climate_global(player_eye);
+        let sky_light = world.get_sky_light_global(player_eye);
+        let exposed_to_sky = sky_light >= 13;
+        let season_offset = calendar.temperature_offset_c(cycle.time);
+        let climate = world.sample_climate_seasonal(player_eye, season_offset);
+        let local_weather = effective_weather_at(weather.current, climate.temp_c, climate.rainfall);
+        let rain_wet_rate = compute_weather_wetness_rate(local_weather, weather.intensity, exposed_to_sky);
         let near_heat = block_light >= 9;
 
-        // 靠近溫暖火把 (方塊光 >= 9): 急速烘乾蒸發；乾燥炎熱沙漠加速風乾
+        if rain_wet_rate > 0.0 {
+            vitals.wetness = (vitals.wetness + rain_wet_rate * dt).min(1.0);
+        }
+
+        // 靠近溫暖火把 (方塊光 >= 9): 急速烘乾蒸發；乾燥炎熱沙漠加速風乾（淋雨時須避雨才能自然風乾）
         if near_heat {
             vitals.wetness = (vitals.wetness - 0.25 * dt).max(0.0);
-        } else if !fluid.in_fluid {
+        } else if !fluid.in_fluid && rain_wet_rate <= 0.0 {
             let dry_rate = if climate.temp_c > 26.0 { 0.04 } else { 0.02 };
             vitals.wetness = (vitals.wetness - dry_rate * dt).max(0.0);
         }
 
-        // ── 3 & 4. 體溫與口渴度結算（連動生態系環境溫差） ──
+        // ── 3 & 4. 體溫與口渴度結算（連動四季、生態系溫差與天氣遮蔽） ──
+        let eff_sky = weather.effective_sky_factor(cycle.sky_factor);
         let (temp_delta, thirst_rate) = compute_ambient_vitals_rates(
             climate.temp_c,
             vitals.wetness,
-            cycle.sky_factor,
+            eff_sky,
             near_heat,
             is_sprinting,
         );
