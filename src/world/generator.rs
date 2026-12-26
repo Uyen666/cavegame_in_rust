@@ -71,19 +71,7 @@ impl<'de> Deserialize<'de> for ChunkBuffer {
         let mut idx = 0;
 
         for (id, run) in rle_encoded {
-            let block = match id {
-                1 => BlockType::Grass,
-                2 => BlockType::Stone,
-                3 => BlockType::Dirt,
-                4 => BlockType::OakLog,
-                5 => BlockType::OakLeaves,
-                6 => BlockType::Sand,
-                7 => BlockType::Gravel,
-                8 => BlockType::CoalOre,
-                9 => BlockType::IronOre,
-                10 => BlockType::Glass,
-                _ => BlockType::Air,
-            };
+            let block = BlockType::from_u8(id);
             let run_len = run as usize;
             if idx + run_len <= TOTAL_V_SIZE {
                 chunk_buffer.blocks[idx..(idx + run_len)].fill(block);
@@ -622,5 +610,28 @@ mod tests {
         let block = gen.resolve_block_type(SEA_LEVEL, 1.0, base_h, 0, &[1.0, -1.0]);
         assert!(block == BlockType::Sand || block == BlockType::Gravel, 
             "Shoreline around sea level must form sand or gravel sediment, got {:?}", block);
+    }
+
+    #[test]
+    fn test_chunk_buffer_rle_roundtrip_all_block_types() {
+        use crate::world::registry::BLOCK_DEFINITIONS;
+
+        let mut original = ChunkBuffer::default();
+        for (i, def) in BLOCK_DEFINITIONS.iter().enumerate() {
+            original.blocks[i] = def.id;
+        }
+        // 也測試區塊尾端的火把變體，確保 RLE 最後一段正確還原
+        original.blocks[TOTAL_V_SIZE - 5] = BlockType::Torch;
+        original.blocks[TOTAL_V_SIZE - 4] = BlockType::TorchWallN;
+        original.blocks[TOTAL_V_SIZE - 3] = BlockType::TorchWallS;
+        original.blocks[TOTAL_V_SIZE - 2] = BlockType::TorchWallE;
+        original.blocks[TOTAL_V_SIZE - 1] = BlockType::TorchWallW;
+
+        let encoded = bincode::serialize(&original).expect("RLE serialization should succeed");
+        let decoded: ChunkBuffer =
+            bincode::deserialize(&encoded).expect("RLE deserialization should succeed");
+
+        assert_eq!(original.blocks, decoded.blocks);
+        assert_eq!(BlockType::from_u8(u8::MAX), BlockType::Air);
     }
 }

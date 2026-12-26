@@ -2,6 +2,7 @@
 name = "cave_game" # Updated to snake_case for rust norms
 version = "0.1.0"
 edition = "2021" # Bevy 0.14 requires 2021 edition
+license = "MIT"
 
 [dependencies]
 bevy = "0.14"

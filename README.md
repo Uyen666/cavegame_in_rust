@@ -26,12 +26,12 @@
 
 - **Modern Voxel Rendering Pipeline**: 1 draw call per `32×32×32` chunk, **AO-Aware Gradient Greedy Meshing** (80%–99% vertex reduction), 32-bit vertex bit-packing, dual Sky/Block BFS lighting, procedural WGSL edge padding (zero T-junction cracks), and GPU-morphed 3D torches.
 - **Continuous Collision & Physics**: **Swept AABB CCD** with axis-separated `X → Z → Y` resolution for smooth wall-sliding, crouching (`1.2m`), bunny hopping, fluid buoyancy, and waterfall climbing.
-- **Infinite Async World & RLE Storage**: Lock-free data-driven `BLOCK_DEFINITIONS` registry, sparse chunk allocation with vacuum culling, ring-sorted `AsyncComputeTaskPool` terrain generation, and asynchronous **RLE** world persistence.
+- **Infinite Async World & RLE Storage**: Lock-free data-driven `BLOCK_DEFINITIONS` registry, sparse chunk allocation with vacuum culling, frustum-weighted `AsyncComputeTaskPool` chunk loading with 3D vertical culling and dynamic concurrent dispatch, and asynchronous **RLE** world persistence.
 - **Dynamic Fluids & Hardcore Survival**: 5-block lookahead fluid simulation, gravity-driven tree felling (`Timber`), pitch-black nights with 180s torch burn-out, player vitals (stamina, thirst, body temperature, wetness, encumbrance), and deep-cave roof collapse physics requiring oak log supports.
 
 ### Quick Start
 
-Prerequisites: [Rust Stable (1.75+)](https://www.rust-lang.org/tools/install) and a Vulkan / DirectX 12 / Metal capable GPU.
+Prerequisites: [Rust Stable (1.88+)](https://www.rust-lang.org/tools/install) and a Vulkan / DirectX 12 / Metal capable GPU.
 
 ```bash
 git clone https://github.com/Uyen666/cavegame_in_rust.git
@@ -47,7 +47,7 @@ cargo run --release
 
 ## 🇹🇼 繁體中文
 
-**CaveGame** 是一款基於 **Rust** 語言與 **Bevy 0.14** ECS 遊戲引擎開發的高效能 3D 體素（Voxel）遊戲引擎與開放世界開發專案。本專案採用無垃圾回收（GC-Free）架構，實作 **AO 輔助型梯度貪婪網格化**、**Swept AABB 連續碰撞（CCD）**、**3D 環形非同步區塊加載管線** 與 **智慧動態流體／硬核生存物理**。
+**CaveGame** 是一款基於 **Rust** 語言與 **Bevy 0.14** ECS 遊戲引擎開發的高效能 3D 體素（Voxel）遊戲引擎與開放世界開發專案。本專案採用無垃圾回收（GC-Free）架構，實作 **AO 輔助型梯度貪婪網格化**、**Swept AABB 連續碰撞（CCD）**、**3D 視錐前向加權非同步區塊加載管線** 與 **智慧動態流體／硬核生存物理**。
 
 ## ⚡ 核心技術亮點 (Key Features)
 
@@ -70,7 +70,7 @@ cargo run --release
 
 ### 🌍 3. 3D 無限動態世界與手寫 RLE 存檔 (Infinite 3D World & Save System)
 - **32x32x32 3D Chunk 網格**：全域使用 3D 座標 `IVec3(cx, cy, cz)` 動態加載與管理。
-- **非同步環形螺旋加載管線 (Async Ring-Sorted Pipeline)**：基於 `AsyncComputeTaskPool` 進行多執行緒 Perlin Noise 地形雕刻與網格生成，零卡頓 (Stutter-Free)。
+- **視錐前向加權非同步加載管線 (Async Frustum-Weighted Pipeline)**：基於 `AsyncComputeTaskPool` 以視角前向點積加權排序、遠近分級垂直裁切與動態並發批次派發進行多執行緒地形雕刻與網格生成，零卡頓 (Stutter-Free)。
 - **稀疏配置與真空剔除 (Sparse Chunk & Vacuum Culling)**：純空氣區塊完全不產生 Bevy ECS 實體，高空與深層無邊界區域記憶體零佔用。
 - **RLE (Run-Length Encoding) 遊程編碼存檔**：手寫高效壓縮演算法，搭配背景 `IoTaskPool` 異步寫入硬碟，防止存檔無限膨脹。
 
@@ -156,7 +156,7 @@ CaveGame/
 ## 🛠️ 快速開始與建置指南 (Getting Started)
 
 ### 前置需求 (Prerequisites)
-- [Rust Toolchain](https://www.rust-lang.org/) (建議 Stable 1.75 或更新版本，支援 2021 Edition)
+- [Rust Toolchain](https://www.rust-lang.org/) (建議 Stable 1.88 或更新版本，支援 2021 Edition)
 - 支援 Vulkan、DirectX 12 或 Metal 的顯示卡與最新驅動程式
 
 ### 編譯與執行 (Build & Run)

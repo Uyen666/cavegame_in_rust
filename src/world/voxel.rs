@@ -25,6 +25,16 @@ pub enum BlockType {
 }
 
 impl BlockType {
+    /// Converts a serialized `u8` block ID into a `BlockType` via `BLOCK_DEFINITIONS`.
+    ///
+    /// Returns `BlockType::Air` if `id` is out of bounds for backward/forward safety.
+    #[inline(always)]
+    pub fn from_u8(id: u8) -> Self {
+        BLOCK_DEFINITIONS
+            .get(id as usize)
+            .map_or(BlockType::Air, |def| def.id)
+    }
+
     #[inline(always)]
     pub fn definition(self) -> &'static BlockDefinition {
         &BLOCK_DEFINITIONS[self as usize]
