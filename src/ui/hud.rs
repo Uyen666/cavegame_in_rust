@@ -681,6 +681,27 @@ pub struct VitalsStatusText;
 #[derive(Component)]
 pub struct ThermalVignetteNode;
 
+/// Transient on-screen actionbar toast shown above the Vitals HUD for crafting/interaction guidance.
+#[derive(Resource, Default, Debug, Clone)]
+pub struct ActionbarMessage {
+    pub text: String,
+    pub remaining_secs: f32,
+}
+
+impl ActionbarMessage {
+    /// Displays `msg` on the HUD actionbar for `duration_secs` seconds.
+    pub fn show(&mut self, msg: impl Into<String>, duration_secs: f32) {
+        self.text = msg.into();
+        self.remaining_secs = duration_secs.max(0.5);
+    }
+}
+
+#[derive(Component)]
+pub struct ActionbarContainerNode;
+
+#[derive(Component)]
+pub struct ActionbarTextNode;
+
 pub fn setup_hotbar_ui(mut commands: Commands) {
     // ❄️🔥 體溫臨界視覺邊緣（失溫冰霜藍框／中暑熱浪橘框），FocusPolicy::Pass 絕不擋滑鼠事件
     commands.spawn((
@@ -727,6 +748,35 @@ pub fn setup_hotbar_ui(mut commands: Commands) {
             background_color: BackgroundColor(Color::NONE),
             ..default()
         }).with_children(|col| {
+            // ── Transient Actionbar Toast (Crafting / Pottery / Survival Guidance) ──
+            col.spawn((
+                NodeBundle {
+                    style: Style {
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
+                        margin: UiRect::bottom(Val::Px(4.0)),
+                        ..default()
+                    },
+                    background_color: BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.78)),
+                    visibility: Visibility::Hidden,
+                    focus_policy: bevy::ui::FocusPolicy::Pass,
+                    ..default()
+                },
+                ActionbarContainerNode,
+            ))
+            .with_children(|toast| {
+                toast.spawn((
+                    TextBundle::from_section(
+                        "",
+                        TextStyle {
+                            font_size: 13.0,
+                            color: Color::srgb(0.96, 0.92, 0.72),
+                            ..default()
+                        },
+                    ),
+                    ActionbarTextNode,
+                ));
+            });
+
             // ── Vitals HUD Container (Health, Stamina, Thirst, Temp/Wetness) ──
             col.spawn(NodeBundle {
                 style: Style {
@@ -1227,6 +1277,32 @@ pub fn update_vitals_hud(
         } else {
             *border_col = BorderColor(Color::NONE);
             *bg_col = BackgroundColor(Color::NONE);
+        }
+    }
+}
+
+/// Ticks and displays transient on-screen Actionbar notifications above the Vitals bar.
+pub fn update_actionbar_hud(
+    time: Res<Time>,
+    mut msg: ResMut<ActionbarMessage>,
+    mut q_container: Query<&mut Visibility, With<ActionbarContainerNode>>,
+    mut q_text: Query<&mut Text, With<ActionbarTextNode>>,
+) {
+    if msg.remaining_secs > 0.0 {
+        msg.remaining_secs = (msg.remaining_secs - time.delta_seconds()).max(0.0);
+        let alpha = (msg.remaining_secs / 0.8).clamp(0.0, 1.0);
+        if let Ok(mut vis) = q_container.get_single_mut() {
+            *vis = Visibility::Inherited;
+        }
+        if let Ok(mut text) = q_text.get_single_mut() {
+            if text.sections[0].value != msg.text {
+                text.sections[0].value = msg.text.clone();
+            }
+            text.sections[0].style.color = Color::srgba(0.96, 0.92, 0.72, alpha);
+        }
+    } else if let Ok(mut vis) = q_container.get_single_mut() {
+        if *vis != Visibility::Hidden {
+            *vis = Visibility::Hidden;
         }
     }
 }

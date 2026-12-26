@@ -92,6 +92,7 @@ pub fn pit_kiln_tick_system(
     mut kiln_mgr: ResMut<PitKilnManager>,
     mut world: ResMut<WorldManager>,
     mut particle_mgr: ResMut<ParticleManager>,
+    mut actionbar: Option<ResMut<crate::ui::hud::ActionbarMessage>>,
     mut meshes: ResMut<Assets<Mesh>>,
     gt: Res<crate::render::textures::GameTextures>,
     registry: Res<ItemRegistry>,
@@ -137,6 +138,12 @@ pub fn pit_kiln_tick_system(
             "[PitKiln] Firing complete at ({}, {}, {})! Produced {:?}.",
             pos.x, pos.y, pos.z, product
         );
+        if let Some(ref mut bar) = actionbar {
+            bar.show(
+                format!("Pit Kiln complete! Pick up your {:?} (right-click water to fill).", product),
+                5.0,
+            );
+        }
     }
 }
 

@@ -380,6 +380,7 @@ fn handle_clay_cell_clicks(
     registry: Res<ItemRegistry>,
     mut particle_mgr: ResMut<ParticleManager>,
     mut sfx: EventWriter<crate::audio::PlaySfxEvent>,
+    mut actionbar: ResMut<crate::ui::hud::ActionbarMessage>,
     mut q_root: Query<&mut Visibility, With<ClayFormingRootNode>>,
     mut q_win: Query<&mut Window, With<PrimaryWindow>>,
 ) {
@@ -423,8 +424,13 @@ fn handle_clay_cell_clicks(
                     "[ClayForming] Sculpted Unfired {}! Place on ground to form a Pit Kiln, then ignite with Torch/Flint.",
                     name
                 );
+                actionbar.show(
+                    format!("Sculpted Unfired {}! Right-click ground to build Pit Kiln, then ignite with Torch/Flint.", name),
+                    5.0,
+                );
             } else {
                 println!("[ClayForming] Not enough Clay (need 2 Clay)!");
+                actionbar.show("Not enough Clay (need 2 Clay)!", 3.0);
             }
         }
         state.reset_grid();

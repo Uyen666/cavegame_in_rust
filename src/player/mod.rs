@@ -711,6 +711,7 @@ fn player_interaction(
     fx: (
         ResMut<crate::render::particles::ParticleManager>,
         EventWriter<crate::audio::PlaySfxEvent>,
+        Option<ResMut<crate::ui::hud::ActionbarMessage>>,
     ),
     mut world_timers: (
         ResMut<crate::world::TorchBurnManager>,
@@ -733,7 +734,7 @@ fn player_interaction(
 ) {
     let (mouse_keys, kbd_keys) = inputs;
     let (weather, calendar, cycle) = weather_env;
-    let (mut particle_mgr, mut sfx) = fx;
+    let (mut particle_mgr, mut sfx, mut actionbar) = fx;
     let (ref mut torch_burn_mgr, ref mut pit_kiln_mgr) = world_timers;
     let (ref mut knapping_state, ref mut clay_state) = crafting_states;
     let (ref mut q_knapping_root, ref mut q_clay_root) = crafting_roots;
@@ -827,16 +828,24 @@ fn player_interaction(
                     return;
                 }
             } else if selected.item_type == ItemType::Flint && selected.count >= 2 {
-                if let Some(ref mut k_state) = knapping_state {
-                    k_state.is_open = true;
-                    k_state.reset_grid();
-                    if let Ok(mut vis) = q_knapping_root.get_single_mut() {
-                        *vis = Visibility::Inherited;
+                // 若準星正對未點燃的地穴土窯 (PitKiln)，優先交由下方射線邏輯點燃土窯，不搶開 Knapping！
+                let aiming_at_kiln = q_camera
+                    .get_single()
+                    .ok()
+                    .and_then(|cam_tf| crate::utils::math::raycast_voxel(&world, cam_tf.translation(), *cam_tf.forward(), 5.0))
+                    .map_or(false, |h| h.block_type == BlockType::PitKiln);
+                if !aiming_at_kiln {
+                    if let Some(ref mut k_state) = knapping_state {
+                        k_state.is_open = true;
+                        k_state.reset_grid();
+                        if let Ok(mut vis) = q_knapping_root.get_single_mut() {
+                            *vis = Visibility::Inherited;
+                        }
+                        window.cursor.grab_mode = CursorGrabMode::None;
+                        window.cursor.visible = true;
+                        println!("[Knapping] Opened 5x5 Knapping interface! Click stone flakes to shape tool heads!");
+                        return;
                     }
-                    window.cursor.grab_mode = CursorGrabMode::None;
-                    window.cursor.visible = true;
-                    println!("[Knapping] Opened 5x5 Knapping interface! Click stone flakes to shape tool heads!");
-                    return;
                 }
             } else if selected.item_type == ItemType::Clay
                 && selected.count >= 2
@@ -856,24 +865,36 @@ fn player_interaction(
             } else if selected.item_type == ItemType::CeramicJugWater {
                 // 🏺 隨身陶罐飲水：隨時右鍵飲用 1 口 (+35 口渴)，喝完自動還原為空陶罐
                 if let Some(ref mut vitals) = maybe_vitals {
+                    let cur_sips = selected.durability.unwrap_or(1);
                     if vitals.thirst < vitals.max_thirst {
                         vitals.thirst = (vitals.thirst + 35.0).min(vitals.max_thirst);
                         let sel_idx = inventory.selected_slot;
-                        let remaining = selected.durability.unwrap_or(1).saturating_sub(1);
+                        let remaining = cur_sips.saturating_sub(1);
                         if remaining == 0 {
                             inventory.set_slot(sel_idx, Some(ItemStack::new(ItemType::CeramicJugEmpty, 1, &registry)));
                             println!("[Pottery] Drank last sip from Ceramic Jug! Jug is now empty.");
+                            if let Some(ref mut bar) = actionbar {
+                                bar.show("Drank last sip! Ceramic Jug is now empty.", 3.5);
+                            }
                         } else {
                             inventory.set_slot(
                                 sel_idx,
                                 Some(ItemStack::new_with_durability(ItemType::CeramicJugWater, 1, remaining)),
                             );
                             println!("[Pottery] Drank from Ceramic Jug! Thirst: {:.1}% ({} sips left)", vitals.thirst, remaining);
+                            if let Some(ref mut bar) = actionbar {
+                                bar.show(format!("Drank from Ceramic Jug! ({}/4 sips left)", remaining), 3.0);
+                            }
                         }
                         if let Ok(cam_tf) = q_camera.get_single() {
                             particle_mgr.spawn_debris(cam_tf.translation() + *cam_tf.forward() * 0.7, Color::srgb_u8(60, 155, 245), 8);
                         }
                         sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::DrinkWater));
+                        return;
+                    } else {
+                        if let Some(ref mut bar) = actionbar {
+                            bar.show(format!("Already hydrated! ({}/4 sips in Ceramic Jug)", cur_sips), 2.5);
+                        }
                         return;
                     }
                 }
@@ -1114,22 +1135,36 @@ fn player_interaction(
                             particle_mgr.spawn_debris(block_pos.as_vec3() + Vec3::new(0.5, 1.05, 0.5), Color::srgb_u8(255, 145, 30), 14);
                             sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::FireIgnite));
                             println!("[PitKiln] Ignited Pit Kiln! Firing will complete in {:.0}s.", crate::world::pottery::PIT_KILN_BURN_SECONDS);
+                            if let Some(ref mut bar) = actionbar {
+                                bar.show(format!("Pit Kiln lit! Firing ceramic vessel ({:.0}s)...", crate::world::pottery::PIT_KILN_BURN_SECONDS), 4.0);
+                            }
                         }
+                        return;
+                    } else if let Some(ref mut bar) = actionbar {
+                        bar.show("Pit Kiln (unlit): Right-click with a Torch or Flint to ignite!", 3.5);
                         return;
                     }
                 }
 
                 // 🚀 生理口渴飲水 / 陶罐盛水交互
                 let is_water_target = world.get_fluid_global(place_pos) > 0 || world.get_fluid_global(block_pos + IVec3::Y) > 0;
+                let holding_unfired = inventory.selected_item().map_or(false, |it| matches!(it.item_type, ItemType::UnfiredJug | ItemType::UnfiredBowl));
                 let holding_empty_jug = inventory.selected_item().map_or(false, |it| it.item_type == ItemType::CeramicJugEmpty);
                 let holding_placeable_block = inventory.selected_item().and_then(|it| registry.get(it.item_type)).map_or(false, |def| matches!(def.kind, ItemKind::Block(_)));
 
-                if is_water_target && holding_empty_jug {
+                if is_water_target && holding_unfired {
+                    if let Some(ref mut bar) = actionbar {
+                        bar.show("Unfired clay cannot hold water! Right-click dry ground to build a Pit Kiln, then ignite with Torch/Flint.", 5.0);
+                    }
+                } else if is_water_target && holding_empty_jug {
                     let sel_idx = inventory.selected_slot;
                     inventory.set_slot(sel_idx, Some(ItemStack::new(ItemType::CeramicJugWater, 1, &registry)));
                     particle_mgr.spawn_debris(place_pos.as_vec3() + 0.5, Color::srgb_u8(60, 155, 245), 10);
                     sfx.send(crate::audio::PlaySfxEvent::new(crate::audio::SfxKind::WaterSplash));
                     println!("[Pottery] Filled Ceramic Jug with fresh water (4/4 sips)!");
+                    if let Some(ref mut bar) = actionbar {
+                        bar.show("Filled Ceramic Jug (4/4 sips)! Right-click anywhere to drink.", 4.0);
+                    }
                 } else if is_water_target && !holding_placeable_block {
                     if let Some(ref mut vitals) = maybe_vitals {
                         if vitals.thirst < vitals.max_thirst {
@@ -1167,6 +1202,9 @@ fn player_interaction(
                                 inventory.consume_selected(1);
                                 particle_mgr.spawn_debris(place_pos.as_vec3() + 0.5, Color::srgb_u8(190, 165, 90), 10);
                                 println!("[PitKiln] Built Pit Kiln! Right-click with a Torch or Flint to ignite.");
+                                if let Some(ref mut bar) = actionbar {
+                                    bar.show("Pit Kiln built (straw-packed)! Right-click it with Torch or Flint to fire (20s).", 5.0);
+                                }
                             } else if let Some(def) = registry.get(selected_item.item_type) {
                                 if let ItemKind::Block(base_block) = def.kind {
                                     if selected_item.count > 0 {

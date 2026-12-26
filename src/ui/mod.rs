@@ -13,6 +13,7 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<settings::SettingsReturnState>()
+           .init_resource::<hud::ActionbarMessage>()
            .add_plugins(debug::DebugUiPlugin)
            .add_plugins(inventory::InventoryUiPlugin)
            .add_plugins(knapping::KnappingPlugin)
@@ -30,6 +31,7 @@ impl Plugin for UiPlugin {
                    hud::update_crosshair,
                    hud::update_hotbar_ui,
                    hud::update_vitals_hud,
+                   hud::update_actionbar_hud,
                    settings::toggle_ingame_settings_hotkey,
                ).run_if(in_state(GameState::InGame))
            )
